@@ -293,16 +293,27 @@ class FetchTests(unittest.TestCase):
             self.plugins = []
             source = self.source('late', 'late_cover')
             abort, streamed = Event(), []
+            workers = []
+
+            def track_thread(*args, **kwargs):
+                worker = Thread(*args, **kwargs)
+                workers.append(worker)
+                return worker
+
             timer = Timer(0.1, abort.set)
             if aborting:
                 timer.start()
-            try:
-                self.assertEqual(fetch.fetch_covers(self.identity, abort=abort, timeout=0.2,
-                                                    cover_cb=streamed.append), [])
-            finally:
-                timer.cancel()
-                source.release.set()
-            self.assertTrue(source.cover_queued.wait(1))
+            with patch.object(fetch, 'Thread', side_effect=track_thread):
+                try:
+                    self.assertEqual(fetch.fetch_covers(self.identity, abort=abort, timeout=0.2,
+                                                        cover_cb=streamed.append), [])
+                finally:
+                    timer.cancel()
+                    source.release.set()
+                self.assertTrue(source.cover_queued.wait(1))
+                for worker in workers:
+                    worker.join(2)
+                    self.assertFalse(worker.is_alive(), worker.name)
             self.assertFalse(streamed)
 
     def test_cover_source_abort_is_not_caller_abort(self):
