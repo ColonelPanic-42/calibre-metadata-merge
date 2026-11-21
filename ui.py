@@ -92,6 +92,5 @@ class MetadataMergeAction(InterfaceAction):
                          det_msg=str(err), show=True)
             return
         if written:
-            view = self.gui.library_view
-            view.model().refresh_ids([book_id], current_row=view.currentIndex().row())
+            self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit([book_id])
         dialog.accept()

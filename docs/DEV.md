@@ -87,9 +87,12 @@ passed as selected aware datetimes; same local date/different time is unchanged.
 See PLAN's M3 section for source references and the rating API correction.
 
 Apply is always enabled, including while fetching. An open Result editor is
-committed first. The action validates, writes via `db.new_api.set_field`, refreshes
-the library row **and current book details** using `refresh_ids(..., current_row=...)`,
-then accepts the dialog (which also aborts outstanding fetch work). Empty plans
+committed first. Rejected edits remain pending across editor focus loss; Apply
+reopens the rejected text rather than silently saving the old value. The action
+validates, writes via `db.new_api.set_field`, and calls the stock Edit Metadata
+action's `refresh_books_after_metadata_edit`. This refreshes library rows,
+current book details, cover browser, tag-browser categories and optional Quickview.
+The action then accepts the dialog (which also aborts outstanding fetch work). Empty plans
 just accept without writing or refreshing. Invalid required values show an error
 and keep the review open. A changed library is rejected. I/O errors also keep the
 review open and warn that some fields may already have changed: these individual

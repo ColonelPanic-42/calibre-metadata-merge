@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qt.core import QAbstractItemDelegate, QApplication, QDialog, Qt
 from calibre.db.legacy import LibraryDatabase
+from calibre.gui2.actions.edit_metadata import EditMetadataAction
 from calibre.ebooks.metadata import author_to_author_sort, title_sort
 from calibre.ebooks.metadata.book.base import Metadata
 
@@ -92,7 +93,12 @@ class ApplyTests(unittest.TestCase):
         dialog = dialog_module.MetadataMergeDialog(self.current)
         view = Mock()
         view.currentIndex.return_value.row.return_value = 3
-        action = SimpleNamespace(gui=SimpleNamespace(current_db=self.db, library_view=view))
+        gui = SimpleNamespace(current_db=self.db, library_view=view,
+                              tags_view=Mock(), refresh_cover_browser=Mock())
+        refresh = Mock(side_effect=lambda ids: EditMetadataAction.refresh_books_after_metadata_edit(
+            SimpleNamespace(gui=gui), ids))
+        gui.iactions = {'Edit Metadata': SimpleNamespace(refresh_books_after_metadata_edit=refresh)}
+        action = SimpleNamespace(gui=gui)
         dialog.apply_requested.connect(lambda: ui.MetadataMergeAction.apply_review(action, dialog, self.db, self.book_id))
         dialog.show()
         QApplication.processEvents()
@@ -100,26 +106,35 @@ class ApplyTests(unittest.TestCase):
         return dialog, view, action
 
     def test_dialog_apply_refreshes_row_and_details_then_closes(self):
-        dialog, view, _ = self.review()
+        dialog, view, action = self.review()
         dialog.state.set_manual('publisher', 'Applied through dialog')
-        dialog.apply_next.click()
+        quickview = Mock()
+        with patch('calibre.gui2.actions.edit_metadata.get_quickview_action_plugin', return_value=quickview):
+            dialog.apply_next.click()
         self.assertEqual(self.db.new_api.get_metadata(self.book_id).publisher, 'Applied through dialog')
-        view.model.return_value.refresh_ids.assert_called_once_with([self.book_id], current_row=3)
+        view.model.return_value.refresh_ids.assert_called_once_with([self.book_id])
+        view.model.return_value.current_changed.assert_called_once_with(view.currentIndex(), view.currentIndex())
+        action.gui.tags_view.recount_after_metadata_edit.assert_called_once_with()
+        action.gui.refresh_cover_browser.assert_called_once_with()
+        quickview.refresh_quickview.assert_called_once_with(view.currentIndex())
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         self.assertTrue(dialog.closed)
         self.assertTrue(dialog.abort.is_set())
 
     def test_empty_plan_closes_without_writes_or_refresh(self):
-        dialog, view, _ = self.review()
+        dialog, view, action = self.review()
         with patch.object(self.db.new_api, 'set_field') as setter:
             dialog.apply_next.click()
             setter.assert_not_called()
         view.model.return_value.refresh_ids.assert_not_called()
+        action.gui.tags_view.recount_after_metadata_edit.assert_not_called()
+        action.gui.refresh_cover_browser.assert_not_called()
+        action.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit.assert_not_called()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
     def test_invalid_required_values_keep_dialog_open(self):
         for field, value in [('title', ''), ('authors', [])]:
-            dialog, view, _ = self.review()
+            dialog, view, action = self.review()
             dialog.state.set_manual(field, value)
             with patch.object(ui, 'error_dialog') as error, patch.object(self.db.new_api, 'set_field') as setter:
                 dialog.apply_next.click()
@@ -127,6 +142,7 @@ class ApplyTests(unittest.TestCase):
                 setter.assert_not_called()
             self.assertTrue(dialog.isVisible())
             view.model.return_value.refresh_ids.assert_not_called()
+            action.gui.tags_view.recount_after_metadata_edit.assert_not_called()
             dialog.close()
 
     def test_apply_commits_open_result_editor(self):
@@ -178,6 +194,7 @@ class ApplyTests(unittest.TestCase):
             error.assert_called_once()
         self.assertTrue(dialog.isVisible())
         view.model.return_value.refresh_ids.assert_not_called()
+        action.gui.tags_view.recount_after_metadata_edit.assert_not_called()
 
 
 if __name__ == '__main__':
