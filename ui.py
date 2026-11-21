@@ -31,14 +31,16 @@ class MetadataMergeAction(InterfaceAction):
         if self.gui.current_view() is not self.gui.library_view:
             info_dialog(self.gui, 'Metadata Merge', 'Switch to the library to review metadata.', show=True)
             return
+        ids = self.gui.library_view.get_selected_ids()
         if self.dialogs:
             dialog = next(iter(self.dialogs))
             if dialog.isMinimized():
                 dialog.showNormal()
             dialog.raise_()
             dialog.activateWindow()
+            if ids and ids[0] != dialog.book_id:
+                info_dialog(self.gui, 'Metadata Merge', 'Finish or cancel the open review first.', show=True)
             return
-        ids = self.gui.library_view.get_selected_ids()
         if not ids:
             info_dialog(self.gui, 'Metadata Merge', 'Select a book to review metadata.', show=True)
             return
@@ -48,6 +50,7 @@ class MetadataMergeAction(InterfaceAction):
         abort = Event()
         dialog = MetadataMergeDialog(current, parent=self.gui, total_sources=len(sources),
                                      lang_name=calibre_langcode_to_name, abort=abort)
+        dialog.book_id = ids[0]
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         signals = FetchSignals(self)
         signals.outcome.connect(dialog.add_outcome)

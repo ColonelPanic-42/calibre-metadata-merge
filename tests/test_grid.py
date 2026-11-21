@@ -145,12 +145,13 @@ class GridTests(unittest.TestCase):
                          {'toolbar-device', 'context-menu-device', 'menubar-device'})
 
     def test_existing_review_is_activated_without_fetch(self):
-        library = object()
+        self.dialog.book_id = 7
+        library = SimpleNamespace(get_selected_ids=lambda: [7])
         fake = SimpleNamespace(dialogs={self.dialog},
                                gui=SimpleNamespace(library_view=library, current_view=lambda: library))
         with patch.object(self.dialog, 'raise_') as raise_dialog, patch.object(self.dialog, 'activateWindow') as activate, \
                 patch.object(ui, 'read_current') as read, patch.object(ui, 'Thread') as thread, \
-                patch.object(ui, 'update_sources') as update:
+                patch.object(ui, 'update_sources') as update, patch.object(ui, 'info_dialog') as info:
             ui.MetadataMergeAction.show_dialog(fake)
             ui.MetadataMergeAction.show_dialog(fake)
             self.assertEqual(raise_dialog.call_count, 2)
@@ -158,6 +159,15 @@ class GridTests(unittest.TestCase):
             read.assert_not_called()
             thread.assert_not_called()
             update.assert_not_called()
+            info.assert_not_called()
+            library.get_selected_ids = lambda: [8]
+            ui.MetadataMergeAction.show_dialog(fake)
+            self.assertEqual(raise_dialog.call_count, 3)
+            self.assertEqual(activate.call_count, 3)
+            info.assert_called_once_with(fake.gui, 'Metadata Merge',
+                                         'Finish or cancel the open review first.', show=True)
+            read.assert_not_called()
+            thread.assert_not_called()
 
     def test_progress_does_not_replace_unfinished_editor(self):
         for finish in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
