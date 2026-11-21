@@ -84,6 +84,8 @@ class FakeSource(Source):
             return
         data = b'garbage' if self.behavior == 'invalid' else Canvas(80, 120, '#ff0000').export()
         result_queue.put((self, data))
+        if self.behavior == 'partial_error':
+            raise ValueError('HTTP Error 500: Internal Server Error')
 
 
 class FetchTests(unittest.TestCase):
@@ -203,11 +205,12 @@ class FetchTests(unittest.TestCase):
             fetch.fetch_all(self.identity, timeout=0)
 
     def test_covers_validation_error_and_logs(self):
-        for behavior in ('ok', 'invalid', 'error', 'empty'):
+        for behavior in ('ok', 'invalid', 'error', 'empty', 'partial_error'):
             self.source(behavior, behavior)
         progress = []
         result = fetch.fetch_covers(self.identity, progress_cb=progress.append, timeout=2)
-        self.assertEqual(len(result), 1)
+        self.assertEqual(len(result), 2)
+        self.assertEqual({c.source_name for c in result}, {self.plugins[0].name, self.plugins[4].name})
         self.assertEqual((result[0].width, result[0].height), (80, 120))
         self.assertTrue(result[0].data)
         outcomes = {o.source_name: o for o in progress}

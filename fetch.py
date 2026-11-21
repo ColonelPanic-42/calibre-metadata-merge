@@ -87,17 +87,23 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers):
                     kwargs = _kwargs(identity, timeout)
                     if plugin.can_get_multiple_covers:
                         kwargs['get_best_cover'] = False
-                    plugin.download_cover(log, queue, source_abort, **kwargs)
-                    source_logs.append(buf.getvalue())
-                    while True:
-                        try:
-                            raw = queue.get_nowait()
-                        except Empty:
-                            break
-                        item = process_result(log, raw)
-                        if item is not None:
-                            source, width, height, fmt, data = item
-                            values.append(CoverResult(source.name, width, height, fmt, bytes(data)))
+                    try:
+                        plugin.download_cover(log, queue, source_abort, **kwargs)
+                    except Exception:
+                        raise
+                    else:
+                        source_logs.append(buf.getvalue())
+                    finally:
+                        # Keep covers queued before a later failure
+                        while True:
+                            try:
+                                raw = queue.get_nowait()
+                            except Empty:
+                                break
+                            item = process_result(log, raw)
+                            if item is not None:
+                                source, width, height, fmt, data = item
+                                values.append(CoverResult(source.name, width, height, fmt, bytes(data)))
                 else:
                     raw = identify(log, source_abort, allowed_plugins=[plugin.name],
                                    **_kwargs(identity, timeout))
