@@ -15,7 +15,10 @@ def local_date(value):
         return None
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone().date()
+    try:
+        return value.astimezone().date()
+    except (OSError, OverflowError, ValueError):
+        return value.astimezone(datetime.now().astimezone().tzinfo).date()
 
 
 def normalized(field, value):
@@ -83,7 +86,11 @@ def parse_manual(field, text):
     if field == 'pubdate':
         if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', text):
             raise ValueError('Use YYYY-MM-DD')
-        return datetime.strptime(text, '%Y-%m-%d').astimezone()
+        value = datetime.strptime(text, '%Y-%m-%d')
+        try:
+            return value.astimezone()
+        except (OSError, OverflowError, ValueError):
+            return value.replace(tzinfo=datetime.now().astimezone().tzinfo)
     if field == 'rating':
         rating = float(text)
         if not math.isfinite(rating) or not 0 <= rating <= 5:

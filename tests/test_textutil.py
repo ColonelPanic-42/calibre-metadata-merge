@@ -74,3 +74,22 @@ def test_manual_parsing():
 def test_invalid_manual(field, value):
     with pytest.raises(ValueError):
         text.parse_manual(field, value)
+
+
+@pytest.mark.parametrize('error', [OSError, OverflowError, ValueError])
+def test_historical_date_fallback(monkeypatch, error):
+    class HistoricalDate(datetime):
+        def astimezone(self, tz=None):
+            if tz is None:
+                raise error('Unsupported historical timestamp')
+            return super().astimezone(tz)
+
+    class Clock:
+        now = staticmethod(datetime.now)
+        strptime = staticmethod(lambda text, fmt: HistoricalDate.strptime(text, fmt))
+
+    monkeypatch.setattr(text, 'datetime', Clock)
+    assert text.local_date(HistoricalDate(1900, 1, 1, 20, tzinfo=timezone.utc)).isoformat() == '1900-01-02'
+    parsed = text.parse_manual('pubdate', '1900-01-01')
+    assert parsed.date().isoformat() == '1900-01-01'
+    assert parsed.utcoffset().total_seconds() == 10 * 3600
