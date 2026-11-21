@@ -8,6 +8,17 @@ from .textutil import display, edit_text, parse_manual
 
 
 class ResultDelegate(QStyledItemDelegate):
+    def createEditor(self, parent, option, index):
+        editor = super().createEditor(parent, option, index)
+        self.parent().active_editor = editor
+        return editor
+
+    def destroyEditor(self, editor, index):
+        super().destroyEditor(editor, index)
+        self.parent().active_editor = None
+        if self.parent().render_pending:
+            self.parent().schedule_render()
+
     def setEditorData(self, editor, index):
         if isinstance(editor, QLineEdit):
             field = FIELDS[index.row()]
@@ -26,6 +37,9 @@ class MetadataGrid(QTableWidget):
     def __init__(self, state, lang_name=lambda code: code, parent=None):
         super().__init__(parent)
         self.state, self.lang_name = state, lang_name
+        self.active_editor = None
+        self.render_pending = False
+        self.render_scheduled = False
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.setItemDelegate(ResultDelegate(self))
@@ -37,6 +51,10 @@ class MetadataGrid(QTableWidget):
         self.render()
 
     def render(self):
+        if self.active_editor is not None:
+            self.render_pending = True
+            return
+        self.render_pending = False
         focused = (self.currentRow(), self.currentColumn())
         blocker = QSignalBlocker(self)
         self.setRowCount(len(FIELDS))
@@ -84,6 +102,15 @@ class MetadataGrid(QTableWidget):
             self.setCurrentCell(*focused)
         del blocker
 
+    def schedule_render(self):
+        if not self.render_scheduled:
+            self.render_scheduled = True
+            QTimer.singleShot(0, self.flush_render)
+
+    def flush_render(self):
+        self.render_scheduled = False
+        self.render()
+
     def select_cell(self, row, column):
         if column > 0 and self.state.select(FIELDS[row], self.state.columns[column - 1].key):
             self.render()
@@ -104,7 +131,7 @@ class MetadataGrid(QTableWidget):
             QTimer.singleShot(0, lambda: self.show_edit_error(row, message))
             return
         self.state.set_manual(field, value)
-        QTimer.singleShot(0, self.render)
+        self.schedule_render()
         self.changed.emit()
 
     def show_edit_error(self, row, message):

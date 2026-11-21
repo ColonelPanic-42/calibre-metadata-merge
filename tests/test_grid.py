@@ -132,6 +132,29 @@ class GridTests(unittest.TestCase):
             info.assert_called_once()
             read.assert_not_called()
 
+    def test_progress_does_not_replace_unfinished_editor(self):
+        for finish in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+            with self.subTest(finish=finish):
+                dialog = dialog_module.MetadataMergeDialog(self.current)
+                dialog.show()
+                grid = dialog.grid
+                grid.setCurrentCell(0, 2)
+                key(grid, Qt.Key.Key_F2)
+                editor = grid.active_editor
+                editor.setText('Unfinished title')
+                dialog.add_outcome(self.outcomes[0])
+                dialog.add_outcome(self.outcomes[1])
+                QApplication.processEvents()
+                self.assertIs(grid.active_editor, editor)
+                self.assertEqual(editor.text(), 'Unfinished title')
+                self.assertEqual(grid.columnCount(), 3)
+                key(editor, finish)
+                self.assertEqual(grid.columnCount(), 5)
+                expected = 'Unfinished title' if finish == Qt.Key.Key_Return else self.current.title
+                self.assertEqual(dialog.state.fields['title'].value, expected)
+                self.assertEqual(grid.item(0, 4).text(), expected)
+                dialog.close()
+
     def test_screenshot(self):
         self.grid.cellClicked.emit(0, 4)
         self.grid.cellClicked.emit(2, 2)
