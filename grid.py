@@ -1,0 +1,129 @@
+from qt.core import (
+    QAbstractItemView, QHeaderView, QLineEdit, QPalette, QSignalBlocker,
+    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTimer, QToolTip, Qt, pyqtSignal,
+)
+
+from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, CellKind
+from .textutil import display, edit_text, parse_manual
+
+
+class ResultDelegate(QStyledItemDelegate):
+    def setEditorData(self, editor, index):
+        if isinstance(editor, QLineEdit):
+            field = FIELDS[index.row()]
+            editor.setText(edit_text(field, self.parent().state.value(field, RESULT)))
+            editor.selectAll()
+        else:
+            super().setEditorData(editor, index)
+
+    def setModelData(self, editor, model, index):
+        self.parent().commit_manual(index.row(), editor.text())
+
+
+class MetadataGrid(QTableWidget):
+    changed = pyqtSignal()
+
+    def __init__(self, state, lang_name=lambda code: code, parent=None):
+        super().__init__(parent)
+        self.state, self.lang_name = state, lang_name
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.setItemDelegate(ResultDelegate(self))
+        self.verticalHeader().hide()
+        self.setWordWrap(True)
+        self.horizontalHeader().setSectionsClickable(True)
+        self.horizontalHeader().sectionClicked.connect(self.take_column)
+        self.cellClicked.connect(self.select_cell)
+        self.render()
+
+    def render(self):
+        focused = (self.currentRow(), self.currentColumn())
+        blocker = QSignalBlocker(self)
+        self.setRowCount(len(FIELDS))
+        self.setColumnCount(len(self.state.columns) + 1)
+        self.setHorizontalHeaderLabels(['Field'] + [c.label for c in self.state.columns])
+        palette = self.palette()
+        for column, descriptor in enumerate(self.state.columns, 1):
+            if descriptor.key != RESULT:
+                self.horizontalHeaderItem(column).setToolTip(
+                    'Reset all fields to Current' if descriptor.key == CURRENT else 'Take all from this source (available fields only)')
+        for row, field in enumerate(FIELDS):
+            label = QTableWidgetItem(FIELD_LABELS[field])
+            label.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.setItem(row, 0, label)
+            for col, descriptor in enumerate(self.state.columns, 1):
+                value = self.state.value(field, descriptor.key)
+                cell = self.state.cell_state(field, descriptor.key)
+                item = QTableWidgetItem(display(field, value, self.lang_name))
+                flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                if descriptor.key == RESULT:
+                    flags |= Qt.ItemFlag.ItemIsEditable
+                elif cell.kind == CellKind.MISSING:
+                    flags = Qt.ItemFlag.NoItemFlags
+                item.setFlags(flags)
+                font = item.font()
+                manual = descriptor.key == RESULT and self.state.fields[field].manual
+                font.setItalic(manual)
+                font.setBold(cell.is_selected)
+                item.setFont(font)
+                item.setToolTip(('Manual value — double-click or F2 to edit\n' if manual else '') +
+                                (edit_text(field, value) or 'No value'))
+                if cell.kind == CellKind.SAME:
+                    item.setForeground(palette.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
+                if cell.is_selected:
+                    item.setBackground(palette.color(QPalette.ColorRole.Highlight))
+                    item.setForeground(palette.color(QPalette.ColorRole.HighlightedText))
+                self.setItem(row, col, item)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(0, 100)
+        for col in range(1, self.columnCount()):
+            self.setColumnWidth(col, 210)
+        self.horizontalHeader().setStretchLastSection(True)
+        self.resizeRowsToContents()
+        if focused[0] >= 0 and focused[1] < self.columnCount():
+            self.setCurrentCell(*focused)
+        del blocker
+
+    def select_cell(self, row, column):
+        if column > 0 and self.state.select(FIELDS[row], self.state.columns[column - 1].key):
+            self.render()
+            self.changed.emit()
+
+    def take_column(self, column):
+        if column > 0 and self.state.columns[column - 1].key != RESULT:
+            self.state.take_all(self.state.columns[column - 1].key)
+            self.render()
+            self.changed.emit()
+
+    def commit_manual(self, row, text):
+        field = FIELDS[row]
+        try:
+            value = parse_manual(field, text)
+        except ValueError as err:
+            message = str(err)
+            QTimer.singleShot(0, lambda: self.show_edit_error(row, message))
+            return
+        self.state.set_manual(field, value)
+        QTimer.singleShot(0, self.render)
+        self.changed.emit()
+
+    def show_edit_error(self, row, message):
+        self.render()
+        item = self.item(row, self.columnCount() - 1)
+        item.setToolTip(message)
+        QToolTip.showText(self.viewport().mapToGlobal(self.visualItemRect(item).center()), message, self)
+
+    def keyPressEvent(self, event):
+        if QAbstractItemView.state(self) == QAbstractItemView.State.EditingState:
+            super().keyPressEvent(event)
+            return
+        if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            row, column = self.currentRow(), self.currentColumn()
+            if row >= 0 and column > 0:
+                if column == self.columnCount() - 1:
+                    self.editItem(self.item(row, column))
+                else:
+                    self.select_cell(row, column)
+            event.accept()
+        else:
+            super().keyPressEvent(event)

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
+from copy import deepcopy
 
 
 class Status(str, Enum):
@@ -80,3 +81,93 @@ def merge_identifiers_for_covers(current: dict[str, str],
                 for key, value in result.identifiers.items():
                     merged.setdefault(key, value)
     return merged
+
+
+FIELDS = ('title', 'authors', 'series', 'publisher', 'pubdate', 'rating', 'languages')
+FIELD_LABELS = dict(zip(FIELDS, ('Title', 'Authors', 'Series', 'Publisher', 'Published', 'Rating', 'Languages')))
+CURRENT = 'current'
+RESULT = 'result'
+
+
+@dataclass
+class Column:
+    key: str
+    label: str
+    result: SourceResult | None = None
+
+
+class CellKind(str, Enum):
+    SAME = 'same'
+    MISSING = 'missing'
+    DIFFERS = 'differs'
+
+
+@dataclass
+class CellState:
+    kind: CellKind
+    is_selected: bool
+
+
+@dataclass
+class FieldValue:
+    value: object
+    selected_column: str | None = CURRENT
+    manual: bool = False
+
+
+def field_value(result, field):
+    return (result.series, result.series_index) if field == 'series' else getattr(result, field)
+
+
+class ResultState:
+    def __init__(self, current, outcomes=()):
+        self.current = current
+        self.columns = [Column(CURRENT, 'Current', current), Column(RESULT, 'Result')]
+        self.fields = {f: FieldValue(deepcopy(field_value(current, f))) for f in FIELDS}
+        for outcome in outcomes:
+            self.add_outcome(outcome)
+
+    def add_outcome(self, outcome):
+        results = [r for r in outcome.results if not is_junk(r)]
+        if outcome.status != Status.OK or not results:
+            return False
+        key = 'source:' + outcome.source_name
+        column = Column(key, outcome.source_name, min(results, key=lambda r: r.relevance))
+        for i, existing in enumerate(self.columns):
+            if existing.key == key:
+                self.columns[i] = column
+                return True
+        self.columns.insert(-1, column)
+        return True
+
+    def value(self, field, column):
+        if column == RESULT:
+            return self.fields[field].value
+        result = next(c.result for c in self.columns if c.key == column)
+        return field_value(result, field)
+
+    def select(self, field, column):
+        from .textutil import normalized
+
+        if column == RESULT or normalized(field, self.value(field, column)) is None:
+            return False
+        self.fields[field] = FieldValue(deepcopy(self.value(field, column)), column)
+        return True
+
+    def take_all(self, column):
+        if column == CURRENT:
+            self.fields = {f: FieldValue(deepcopy(field_value(self.current, f))) for f in FIELDS}
+        elif column != RESULT:
+            for field in FIELDS:
+                self.select(field, column)
+
+    def set_manual(self, field, value):
+        self.fields[field] = FieldValue(deepcopy(value), None, True)
+
+    def cell_state(self, field, column):
+        from .textutil import normalized
+
+        value = normalized(field, self.value(field, column))
+        current = normalized(field, field_value(self.current, field))
+        kind = CellKind.MISSING if value is None else CellKind.SAME if value == current else CellKind.DIFFERS
+        return CellState(kind, self.fields[field].selected_column == column)

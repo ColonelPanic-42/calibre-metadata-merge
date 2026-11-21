@@ -1,4 +1,4 @@
-# Development and M1 fetch semantics
+# Development, fetch semantics and M2 grid
 
 Use Calibre **9.18.0** from `~/opt/calibre`, its versioned source under
 `~/src/calibre-9.18.0/src/calibre`, and **only** an isolated configuration and
@@ -16,20 +16,96 @@ export PATH="$HOME/opt/calibre:$PATH"
 
 # Development dependency only; no runtime third-party dependency is added.
 python3 -m pip install --user pytest
-python3 -m pytest tests/test_model.py   # equivalently: pytest tests/test_model.py
+python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_state.py
 calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
+TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
 
 # Network-dependent manual run, no library writes:
 calibre-debug -e tools/fetch_live.py
 ```
 
-Run each suite explicitly: M0 and adapter tests need Calibre, while the model
-suite intentionally runs with system Python and imports no Calibre/Qt modules.
+Run each suite explicitly: M0, adapter and grid tests need Calibre, while the
+model/text/state suites run with system Python and import no Calibre/Qt modules.
 `pytest.ini` sets `--confcutdir=tests` so pytest does not collect the plugin root
 as a package and execute its Calibre-dependent `__init__.py`. This small test
 configuration is necessary for the plain pytest command above; it does not stub
 Calibre or modify the production wrapper.
+
+## M2 grid and library boundary
+
+`textutil.py` handles display/comparison/manual parsing without importing Qt or
+Calibre. `ResultState` owns selected values (deep copies), source choices and
+manual flags. It filters unsuccessful/junk-only outcomes and chooses the lowest
+relevance result per successful source. A source take-all skips missing fields;
+Current take-all resets **all** rows, including manual edits and missing values.
+Series is always a name/index pair. Rating comparison/display rounds half-up to
+the nearest half-star; the stored raw value remains untouched.
+
+`apply.read_current` only reads: library ratings are divided by two, undefined
+pubdates become None, and naive dates become UTC-aware. The grid displays local
+calendar dates. Manual date input is explicitly a local date, so local midnight
+is made aware before storage. Current's fixture date is **2017-05-01 00:00+10:00**
+(the PLAN only specified May 2017). Language labels use the verified
+`calibre_langcode_to_name`, while comparison uses code sets.
+
+The grid's delegate validates before changing ResultState. Rendering is deferred
+until Qt closes the editor; invalid edits preserve the previous state and show a
+tooltip. Click a source cell or press Enter to select; click its header to take
+all. Double-click Result, F2 or Enter starts editing. Missing source cells are
+disabled. Chosen values use palette Highlight/HighlightedText; SAME uses disabled
+Text. Manual Result values are italic and have a tooltip. There are no fixed
+UI colors. Apply/Previous remain disabled; covers are a placeholder.
+
+The interface action reads the first selected library book and starts `fetch_all`
+on a daemon thread. Source callbacks emit QObject object signals; only queued
+GUI-thread slots update the dialog. The signal relay outlives a closed dialog
+until fetch returns, and then deletes itself. Cancel/window close sets the shared
+abort event and prevents later outcomes being added. `update_sources()` is the
+stock nonblocking daemon updater; it is called before fetching, separately from
+M1's cached patch application. No database writes occur in M2.
+
+`tests/test_grid.py` uses a disposable library under `~/calibre-dev`, verifies a
+stored library rating of 8 becomes 4 model stars, verifies series' default 1.0,
+and compares fixture date display against Calibre's own date helpers. It tests
+cell/header/keyboard selection, manual valid/empty/invalid edits, queued delivery,
+progressive selection preservation, cancellation and no-selection handling.
+The pure tests set/reset TZ themselves; the GUI suite also sets TZ before its
+imports. M0's obsolete placeholder-label/Close assertions now check the book
+header/Cancel contract; its other tests are unchanged. The unittest runners load
+test cases explicitly because `calibre-debug -e` executes in its own namespace.
+
+Grid tests save `~/calibre-dev/evidence/m2-fixtures-light.png` and
+`m2-fixtures-dark.png`; create that evidence directory first if needed. Dark uses
+Calibre's verified `gui2.palette.dark_palette()` through `app.setPalette`, not an
+unverified environment variable. Qt's offscreen backend prints unsupported
+`propagateSizeHints()` / `raise()` notices; these are window-manager limitations,
+not missing dependencies. The real xcb GUI does not need the offscreen backend.
+
+M2 was rebased onto `origin/devin/m1-fetch-layer` at **8060152**, including the
+cover-error queue-drain and translated Unknown fixes; previous suites were rerun
+on that base. Results: 34 pure tests, 7 grid/library tests, 9 fetch tests and 3 M0
+tests passed. The fixture/state tests were rerun after marking the junk fixture
+empty, consistent with M1's output.
+
+The real xcb GUI was opened on `DISPLAY=:0`, with the installed plugin's actual
+QAction and the selected All Systems Red book in `~/calibre-dev/library`.
+Google, Goodreads and Amazon.com each returned one `ok` result and progressively
+added columns. Amazon remains enabled in this isolated profile, unlike the
+original PLAN fixture profile. Evidence outside git:
+
+- `~/calibre-dev/evidence/m2-live-dialog.png`
+- `~/calibre-dev/evidence/m2-live-desktop.png`
+- `~/calibre-dev/evidence/m2-live-gui.log`
+- `~/calibre-dev/evidence/open_m2.py` (launch/capture script)
+
+The first launch script selected too early during Calibre startup, whose saved
+selection restoration subsequently chose Quick Start Guide. The final script
+selects All Systems Red **after** startup and before triggering the QAction;
+the saved screenshots show the correct title. The known Camoufox remote font-list
+404 used its built-in fallback and did not prevent Amazon succeeding. Other
+third-party fixture sources were tested offline only; no metadata apply or cover
+UI is implemented or claimed in M2.
 
 Adapter tests load the working-tree adapter in a synthetic package, so they do
 not accidentally test an older installed plugin zip. Fake `Source` subclasses

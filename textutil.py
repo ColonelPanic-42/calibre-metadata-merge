@@ -1,0 +1,97 @@
+"""Pure field presentation, comparison and manual-input parsing."""
+
+from datetime import datetime, timezone
+import math
+import re
+import unicodedata
+
+
+def clean(value):
+    return ' '.join(unicodedata.normalize('NFC', value or '').split())
+
+
+def local_date(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone().date()
+
+
+def normalized(field, value):
+    if field in ('title', 'publisher'):
+        return clean(value) or None
+    if field == 'authors':
+        return tuple(clean(x) for x in (value or []) if clean(x)) or None
+    if field == 'series':
+        name, index = value or (None, None)
+        return (clean(name).casefold(), 1.0 if index is None else float(index)) if clean(name) else None
+    if field == 'pubdate':
+        return local_date(value)
+    if field == 'rating':
+        return math.floor(float(value) * 2 + 0.5) / 2 if value is not None else None
+    if field == 'languages':
+        return tuple(sorted(set(value or []))) or None
+    raise KeyError(field)
+
+
+def display(field, value, lang_name=lambda code: code):
+    norm = normalized(field, value)
+    if norm is None:
+        return '—'
+    if field == 'authors':
+        return ' & '.join(value)
+    if field == 'series':
+        return f'{clean(value[0])} [{norm[1]:g}]'
+    if field == 'pubdate':
+        return norm.isoformat()
+    if field == 'rating':
+        return f'{norm:g} ★'
+    if field == 'languages':
+        return ', '.join(lang_name(code) or code for code in value)
+    return clean(value)
+
+
+def edit_text(field, value):
+    if normalized(field, value) is None:
+        return ''
+    if field == 'rating':
+        return f'{value:g}'
+    if field == 'languages':
+        return ', '.join(value)
+    return display(field, value)
+
+
+def parse_manual(field, text):
+    text = text.strip()
+    if not text:
+        return [] if field in ('authors', 'languages') else (None, None) if field == 'series' else None
+    if field in ('title', 'publisher'):
+        return text
+    if field == 'authors':
+        return [x.strip() for x in text.split('&') if x.strip()]
+    if field == 'series':
+        match = re.fullmatch(r'(.+?)\s*\[([^\[\]]+)\]', text)
+        if match:
+            index = float(match[2])
+            if not math.isfinite(index):
+                raise ValueError('Series index must be a finite number')
+            return match[1].strip(), index
+        if '[' in text or ']' in text:
+            raise ValueError('Use Name [index]')
+        return text, 1.0
+    if field == 'pubdate':
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', text):
+            raise ValueError('Use YYYY-MM-DD')
+        return datetime.strptime(text, '%Y-%m-%d').astimezone()
+    if field == 'rating':
+        rating = float(text)
+        if not math.isfinite(rating) or not 0 <= rating <= 5:
+            raise ValueError('Rating must be between 0 and 5 stars')
+        return rating
+    if field == 'languages':
+        codes = [x.strip() for x in text.split(',')]
+        if not all(re.fullmatch(r'[a-z]{3}', x) for x in codes):
+            raise ValueError('Use comma-separated three-letter language codes')
+        return list(dict.fromkeys(codes))
+    raise KeyError(field)
