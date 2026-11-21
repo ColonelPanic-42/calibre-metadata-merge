@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qt.core import QApplication, QDialog, Qt
+from qt.core import QAbstractItemDelegate, QApplication, QDialog, Qt
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata import author_to_author_sort, title_sort
 from calibre.ebooks.metadata.book.base import Metadata
@@ -137,6 +137,32 @@ class ApplyTests(unittest.TestCase):
         dialog.request_apply()
         self.assertEqual(self.db.new_api.get_metadata(self.book_id).publisher, 'Unfinished edit applied')
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_focus_loss_invalid_edit_blocks_apply_and_keeps_text(self):
+        for field, invalid, valid in [('rating', '9', '3.5'), ('pubdate', 'not a date', '2018-01-01')]:
+            with self.subTest(field=field):
+                dialog, view, _ = self.review()
+                dialog.state.set_manual('publisher', 'Must not be applied yet')
+                row = model.FIELDS.index(field)
+                grid = dialog.grid
+                grid.setCurrentCell(row, 2)
+                grid_tests.key(grid, Qt.Key.Key_F2)
+                editor = grid.active_editor
+                editor.setText(invalid)
+                grid.itemDelegate().setModelData(editor, grid.model(), grid.currentIndex())
+                grid.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+                self.assertIsNone(grid.active_editor)
+                with patch.object(self.db.new_api, 'set_field') as setter:
+                    dialog.apply_next.click()
+                    setter.assert_not_called()
+                self.assertTrue(dialog.isVisible())
+                self.assertEqual(grid.active_editor.text(), invalid)
+                self.assertTrue(grid.currentItem().toolTip())
+                view.model.return_value.refresh_ids.assert_not_called()
+                grid.active_editor.setText(valid)
+                dialog.request_apply()
+                self.assertFalse(grid.invalid_edits)
+                self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
     def test_changed_library_or_write_error_keeps_review_open(self):
         dialog, view, action = self.review()

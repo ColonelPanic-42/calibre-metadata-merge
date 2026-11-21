@@ -55,6 +55,12 @@ class MetadataMergeDialog(QDialog):
             if not self.grid.commit_manual(self.grid.currentRow(), editor.text()):
                 return
             self.grid.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        if self.grid.invalid_edits:
+            row = next(iter(self.grid.invalid_edits))
+            self.grid.show_edit_error(row, self.grid.invalid_edits[row][1])
+            self.grid.setCurrentCell(row, self.grid.columnCount() - 1)
+            self.grid.editItem(self.grid.currentItem())
+            return
         self.apply_requested.emit()
 
     def _finished(self, result):

@@ -4,7 +4,7 @@ from qt.core import (
 )
 
 from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, CellKind
-from .textutil import display, edit_text, parse_manual
+from .textutil import display, edit_text, normalized, parse_manual
 
 
 class ResultDelegate(QStyledItemDelegate):
@@ -22,7 +22,8 @@ class ResultDelegate(QStyledItemDelegate):
     def setEditorData(self, editor, index):
         if isinstance(editor, QLineEdit):
             field = FIELDS[index.row()]
-            editor.setText(edit_text(field, self.parent().state.value(field, RESULT)))
+            pending = self.parent().invalid_edits.get(index.row())
+            editor.setText(pending[0] if pending else edit_text(field, self.parent().state.value(field, RESULT)))
             editor.selectAll()
         else:
             super().setEditorData(editor, index)
@@ -41,6 +42,7 @@ class MetadataGrid(QTableWidget):
         self.render_pending = False
         self.render_scheduled = False
         self.column_keys = ()
+        self.invalid_edits = {}
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.setItemDelegate(ResultDelegate(self))
@@ -116,12 +118,17 @@ class MetadataGrid(QTableWidget):
 
     def select_cell(self, row, column):
         if 0 < column <= len(self.column_keys) and self.state.select(FIELDS[row], self.column_keys[column - 1]):
+            self.invalid_edits.pop(row, None)
             self.render()
             self.changed.emit()
 
     def take_column(self, column):
         if 0 < column <= len(self.column_keys) and self.column_keys[column - 1] != RESULT:
-            self.state.take_all(self.column_keys[column - 1])
+            key = self.column_keys[column - 1]
+            for row, field in enumerate(FIELDS):
+                if key == CURRENT or normalized(field, self.state.value(field, key)) is not None:
+                    self.invalid_edits.pop(row, None)
+            self.state.take_all(key)
             self.render()
             self.changed.emit()
 
@@ -131,9 +138,11 @@ class MetadataGrid(QTableWidget):
             value = parse_manual(field, text)
         except ValueError as err:
             message = str(err)
+            self.invalid_edits[row] = (text, message)
             QTimer.singleShot(0, lambda: self.show_edit_error(row, message))
             return False
         self.state.set_manual(field, value)
+        self.invalid_edits.pop(row, None)
         self.schedule_render()
         self.changed.emit()
         return True
