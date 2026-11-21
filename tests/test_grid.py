@@ -127,10 +127,22 @@ class GridTests(unittest.TestCase):
 
     def test_no_selection(self):
         fake = SimpleNamespace(gui=SimpleNamespace(library_view=SimpleNamespace(get_selected_ids=lambda: [])))
+        fake.gui.current_view = lambda: fake.gui.library_view
         with patch.object(ui, 'info_dialog') as info, patch.object(ui, 'read_current') as read:
             ui.MetadataMergeAction.show_dialog(fake)
             info.assert_called_once()
             read.assert_not_called()
+
+    def test_device_view_is_rejected(self):
+        library = SimpleNamespace(get_selected_ids=lambda: [1])
+        fake = SimpleNamespace(gui=SimpleNamespace(library_view=library, current_view=lambda: object()))
+        with patch.object(ui, 'info_dialog') as info, patch.object(ui, 'read_current') as read, patch.object(ui, 'Thread') as thread:
+            ui.MetadataMergeAction.show_dialog(fake)
+            info.assert_called_once()
+            read.assert_not_called()
+            thread.assert_not_called()
+        self.assertEqual(ui.MetadataMergeAction.dont_add_to,
+                         {'toolbar-device', 'context-menu-device', 'menubar-device'})
 
     def test_progress_does_not_replace_unfinished_editor(self):
         for finish in (Qt.Key.Key_Return, Qt.Key.Key_Escape):

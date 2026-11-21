@@ -21,12 +21,16 @@ class FetchSignals(QObject):
 class MetadataMergeAction(InterfaceAction):
     name = 'Metadata Merge'
     action_spec = ('Review metadata from all sources', None, None, None)
+    dont_add_to = frozenset(('toolbar-device', 'context-menu-device', 'menubar-device'))
 
     def genesis(self):
         self.dialogs = set()
         self.qaction.triggered.connect(self.show_dialog)
 
     def show_dialog(self):
+        if self.gui.current_view() is not self.gui.library_view:
+            info_dialog(self.gui, 'Metadata Merge', 'Switch to the library to review metadata.', show=True)
+            return
         ids = self.gui.library_view.get_selected_ids()
         if not ids:
             info_dialog(self.gui, 'Metadata Merge', 'Select a book to review metadata.', show=True)
