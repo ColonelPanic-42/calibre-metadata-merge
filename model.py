@@ -124,6 +124,7 @@ class ResultState:
         self.current = current
         self.columns = [Column(CURRENT, 'Current', current), Column(RESULT, 'Result')]
         self.fields = {f: FieldValue(deepcopy(field_value(current, f))) for f in FIELDS}
+        self.selected_cover: CoverResult | None = None
         for outcome in outcomes:
             self.add_outcome(outcome)
 
@@ -163,6 +164,9 @@ class ResultState:
 
     def set_manual(self, field, value):
         self.fields[field] = FieldValue(deepcopy(value), None, True)
+
+    def select_cover(self, cover: CoverResult | None):
+        self.selected_cover = deepcopy(cover)
 
     def cell_state(self, field, column):
         from .textutil import normalized

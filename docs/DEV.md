@@ -21,6 +21,7 @@ calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_apply.py
+TZ=Australia/Brisbane calibre-debug -e tests/test_covers.py
 
 # Network-dependent manual run, no library writes:
 calibre-debug -e tools/fetch_live.py
@@ -125,9 +126,74 @@ and aborted the other unfinished sources. Evidence (not committed):
 - `~/calibre-dev/evidence/m3-review-selected.png`
 - `~/calibre-dev/evidence/m3-live-gui.log`, `open_m3.py`
 
-No real user library was accessed. Writes to comments/tags/identifiers/covers,
-multiple-book iteration and cover selection remain later milestones. Database
+No real user library was accessed. Writes to comments/tags/identifiers and
+multiple-book iteration remain later milestones. Database
 errors were simulated; no real disk-failure or multi-field rollback was tested.
+
+## M4 covers
+
+The metadata worker starts the cover phase only after `fetch_all` returns and
+only if the shared abort is unset. Current identifiers win over identifiers from
+successful metadata sources. `fetch_covers` keeps its aggregate return value and
+per-source `progress_cb(SourceOutcome)` API, with an optional
+`cover_cb(CoverResult)` that streams validated images on background threads before
+download completion. A separate daemon downloader and validator retain bounded
+timeout/abort behavior. Already streamed valid images remain usable after a
+source times out; late images are suppressed and timed-out partials are not in
+the aggregate return list. Validation logs are kept separate from plugin-error
+logs until the final outcome is assembled.
+
+Calibre's `process_result` tuple reports pre-conversion dimensions/format even
+though its data has already passed through JPEG conversion and maximum-cover-size
+processing. M4 re-identifies the processed bytes with `utils.imghdr.identify` so
+labels and CoverResult metadata match the bytes. The original fixture resolutions
+can therefore differ: the default maximum (1650, 2200) yields a 1375×2200 Goodreads
+payload from a 1500×2400 download. The strip and planner do not alter those bytes.
+
+All three cover-phase signals are queued to the dialog. The horizontal strip
+decodes images only when added on the GUI thread and builds <=150px previews.
+Its item payload and pure selection retain the original validated bytes; scaling
+is display-only. Current (including a No cover tile) is initially selected and
+means no cover write. New images do not reset an existing selection. Clicking a
+downloaded cover adds one cover write to the normal plan; applying calls
+`new_api.set_cover` and the standard Edit Metadata refresh helper, including
+cover browser, details, categories and optional Quickview. Calibre can re-encode
+the stored JPEG, so readback tests compare dimensions and representative pixels.
+
+`test_covers.py` checks real mouse selection, labels, current/empty/invalid images,
+thumbnail dimensions, byte preservation, progressive status, cancellation and
+the two-phase action using queued signals from worker/child threads. Planning
+and temporary-library cover tests live in the existing apply suites; fetch tests
+also assert streaming before completion, late-callback suppression, independent
+source aborts and invalid image rejection. No runtime dependency was added.
+
+M4 checks passed: 70 pure tests, 6 cover-strip/pipeline tests, 12 apply/library
+tests, 11 grid/library tests, 13 fetch tests and 3 M0 tests. The fetch suite also
+forces a small maximum cover size with a PNG source, verifying that dimensions
+and format describe the processed JPEG payload rather than the original image.
+
+Real GUI verification used only the isolated profile and temporary library,
+driving the installed QAction and actual thumbnail mouse/Apply actions via
+`~/calibre-dev/evidence/open_m4.py`. Google, Goodreads and Amazon metadata completed
+before the cover phase. Goodreads, Open Library, Amazon.com and Google Images all
+returned covers (8 images total). The final selection was Goodreads, 1375×2200;
+the plan contained only `cover`, the review closed, and library readback was
+1375×2200 / 373119 bytes. Book details visibly refreshed to the chosen cover.
+Clearing then reselecting the focused thumbnail was also checked: no selection
+means no hidden cover write, and reselecting restores the chosen bytes.
+The source-font-list HTTP 404 used Camoufox's fallback and did not prevent covers.
+
+Evidence (not committed):
+
+- `~/calibre-dev/evidence/m4-dialog-selected.png`, `m4-strip-selected.png`
+- `~/calibre-dev/evidence/m4-library-before.png`, `m4-library-after.png`
+- `~/calibre-dev/evidence/m4-details-before.png`, `m4-details-after.png`
+- `~/calibre-dev/evidence/m4-live-gui.log`, `open_m4.py`
+
+Thumbnails are decoded on arrival, not virtualized by viewport; no stress test
+with hundreds of covers was performed. Uncooperative plugin code can still run
+in abandoned daemon threads after timeout, as in M1. Disk failures and rollback
+were not exercised against real storage.
 
 `tests/test_grid.py` uses a disposable library under `~/calibre-dev`, verifies a
 stored library rating of 8 becomes 4 model stars, verifies series' default 1.0,

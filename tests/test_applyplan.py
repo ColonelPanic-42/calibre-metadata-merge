@@ -63,6 +63,28 @@ def test_date_changed_keeps_aware_value():
     assert writes[0].value.tzinfo is not None
 
 
+def test_cover_selection_and_reset_preserve_exact_data():
+    current, outcomes = fixtures.fixtures()
+    state = model.ResultState(current)
+    assert state.selected_cover is None
+    assert planner.plan_writes(current, values(current), state.selected_cover) == []
+    cover = model.CoverResult('Source', 100, 200, 'jpeg', b'original image bytes')
+    state.select_cover(cover)
+    cover.source_name = 'Changed outside state'
+    state.add_outcome(outcomes[0])
+    assert state.selected_cover.source_name == 'Source'
+    assert planner.plan_writes(current, values(current), state.selected_cover) == [
+        planner.Write('cover', b'original image bytes')]
+    state.select_cover(None)
+    assert planner.plan_writes(current, values(current), state.selected_cover) == []
+
+
+def test_empty_selected_cover_rejects_plan():
+    current, _ = fixtures.fixtures()
+    with pytest.raises(planner.ValidationError, match='no image data'):
+        planner.plan_writes(current, {'publisher': 'Changed'}, model.CoverResult('Source', 0, 0, None, b''))
+
+
 @pytest.mark.parametrize('field,value,library', [
     ('publisher', '', None), ('pubdate', None, None), ('rating', None, None),
     ('languages', [], []), ('series', ('', None), (None, 1.0)),

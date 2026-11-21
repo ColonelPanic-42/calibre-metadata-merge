@@ -1,7 +1,8 @@
 from threading import Event
 
-from qt.core import QAbstractItemDelegate, QDialog, QDialogButtonBox, QFrame, QLabel, QVBoxLayout, Qt, pyqtSignal
+from qt.core import QAbstractItemDelegate, QDialog, QDialogButtonBox, QLabel, QVBoxLayout, Qt, pyqtSignal
 
+from .coverstrip import CoverStrip
 from .grid import MetadataGrid
 from .model import ResultState, SourceResult, Status
 
@@ -10,7 +11,8 @@ class MetadataMergeDialog(QDialog):
     apply_requested = pyqtSignal()
 
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
-                 book_number=1, book_count=1, lang_name=lambda code: code, abort=None):
+                 book_number=1, book_count=1, lang_name=lambda code: code, abort=None,
+                 current_cover=None):
         super().__init__(parent)
         self.abort = abort if abort is not None else Event()
         self.current = current or SourceResult('Current', '')
@@ -18,6 +20,8 @@ class MetadataMergeDialog(QDialog):
         self.outcomes = {o.source_name: o for o in outcomes}
         self.total_sources = len(self.outcomes) if total_sources is None else total_sources
         self.closed = False
+        self.cover_outcomes = {}
+        self.cover_total = None
         self.setWindowTitle('Metadata Merge')
         layout = QVBoxLayout(self)
         self.heading = QLabel(f'{self.current.title} — {" & ".join(self.current.authors)}\nBook {book_number} of {book_count}', self)
@@ -29,11 +33,8 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(QLabel('Click a value to select it · Click a column heading to take all · Double-click Result or press F2 to edit', self))
         self.grid = MetadataGrid(self.state, lang_name, self)
         layout.addWidget(self.grid, 1)
-        cover = QFrame(self)
-        cover.setFrameShape(QFrame.Shape.StyledPanel)
-        cover_layout = QVBoxLayout(cover)
-        cover_layout.addWidget(QLabel('Covers (coming soon)', cover))
-        layout.addWidget(cover)
+        self.covers = CoverStrip(self.state, current_cover, self)
+        layout.addWidget(self.covers)
         self.chips = QLabel(self)
         self.chips.setTextFormat(Qt.TextFormat.PlainText)
         self.chips.setWordWrap(True)
@@ -79,10 +80,31 @@ class MetadataMergeDialog(QDialog):
         self.total_sources = total
         self.update_status()
 
+    def start_covers(self, total):
+        if not self.closed:
+            self.cover_total = total
+            self.update_status()
+
+    def add_cover(self, cover):
+        if not self.closed:
+            self.covers.add_cover(cover)
+            self.update_status()
+
+    def add_cover_outcome(self, outcome):
+        if not self.closed:
+            self.cover_outcomes[outcome.source_name] = outcome
+            self.update_status()
+
     def update_status(self):
         finished = sum(o.status != Status.RUNNING for o in self.outcomes.values())
         self.status.setText(f'Fetching {finished} of {self.total_sources} sources…' if finished < self.total_sources else f'Finished {finished} sources')
+        if self.cover_total is not None:
+            completed = len(self.cover_outcomes)
+            phase = 'Fetching covers' if completed < self.cover_total else 'Finished covers'
+            self.status.setText(f'{phase}: {completed} of {self.cover_total} sources · {self.covers.count() - 1} covers')
         hidden = [f'{o.source_name}: {o.status.value if isinstance(o.status, Status) else o.status}' +
                   (f' ({o.error})' if o.error else '') for o in self.outcomes.values()
                   if o.status != Status.OK or not any(c.label == o.source_name for c in self.state.columns)]
+        hidden.extend(f'{o.source_name} covers: {o.status.value}' + (f' ({o.error})' if o.error else '')
+                      for o in self.cover_outcomes.values() if o.status != Status.OK)
         self.chips.setText(' · '.join(hidden) if hidden else 'All completed sources returned metadata.')

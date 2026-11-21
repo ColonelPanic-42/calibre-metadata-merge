@@ -16,6 +16,7 @@ applyplan.py    pure: diff Current vs Result into a list of field writes
 apply.py        adapter: execute a plan via db.new_api
 dialog.py       main dialog
 grid.py         grid widget, cells, chips
+coverstrip.py   horizontal single-selection cover previews
 editors.py      comments editor panel
 logview.py      per-source log dialog
 tests/          pytest for pure modules; calibre-debug tests for adapters and GUI
@@ -77,7 +78,12 @@ Acceptance: tests pass; the user can apply a result to a real book in the GUI (m
 ### M4: covers
 
 - Cover strip below the grid: Current plus one thumbnail per fetched cover, labelled with source and pixel size. Click to select. Default is Current. Selected cover is applied with the rest.
-- Thumbnails load lazily; large images are scaled down for display only.
+- After all metadata outcomes finish, the same background worker merges identifiers from **ok** outcomes into Current (without overriding existing keys), then fetches enabled/configured cover sources. Cover downloads have independent abort events and the shared caller abort. `fetch_covers(..., cover_cb=...)` streams each validated `CoverResult` before its source finishes; `progress_cb` still reports per-source outcomes/logs. Validation has a separate log so invalid-image tracebacks do not count as plugin failures. A daemon downloader lets validation stream while the supervisor still bounds hung downloads/validation. No new callbacks after timeout/abort; already streamed valid covers remain selectable, although timed-out/aborted partials are omitted from the aggregate return value.
+- GUI delivery is explicitly queued through `FetchSignals.cover_started`, `.cover`, `.cover_outcome`; widgets and display decoding run only on the GUI thread. The status reports completed cover sources and received cover count; empty/error cover outcomes appear in the chip label. Closing aborts both phases and skips covers if metadata was cancelled.
+- Current cover uses verified `db.new_api.cover(book_id)` (`db/cache.py:1573–1615`), returning bytes or None without creating a temporary cover path. `get_metadata(book_id, get_cover=True, cover_as_data=True)` is also valid (`cache.py:1503–1537`), but a separate bytes read avoids adding covers to metadata SourceResult. A missing Current cover shows a No cover tile.
+- `coverstrip.py` decodes each image when added, keeps only an aspect-preserving <=150px thumbnail for display, and never replaces the original CoverResult bytes with thumbnail data. Single selection updates pure `ResultState.selected_cover` (None = Current). `plan_writes(..., selected_cover=...)` appends `Write('cover', exact_bytes)` only for a non-current selection; selecting Current means leave the existing cover untouched, not remove it.
+- API correction found during real-GUI verification: `sources/covers.py:88–105` measures format/dimensions **before** `save_cover_data_to` converts to JPEG and applies `tweaks['maximum_cover_size']` (`utils/img.py:296–390`). Its tuple can therefore misdescribe its own returned bytes. The adapter re-reads processed headers with verified `calibre.utils.imghdr.identify(data)` (`utils/imghdr.py:42–51`), so CoverResult/strip dimensions and format describe the actual payload. Fixture dimensions below are original download resolutions; for example the isolated profile's `(1650, 2200)` maximum makes Goodreads 1500×2400 become 1375×2200 before display/apply. This is Calibre validation processing, not thumbnail scaling.
+- Applying a cover uses verified `db.new_api.set_cover({book_id: data})` (`db/cache.py:2509–2526`), which invalidates registered cover caches and updates the cover field. Calibre may process/re-encode the stored JPEG via `db/backend.py:2221–2251` / `utils.img.save_cover_data_to`, so database tests compare decoded dimensions/pixels, while spies assert the exact selected bytes reach set_cover. The existing stock `refresh_books_after_metadata_edit` calls `refresh_cover_browser` and model `current_changed` (`gui2/actions/edit_metadata.py:539–548`), refreshing cover browser and book details after cover-only writes too. Unselected means no set_cover call.
 
 Acceptance: selecting and applying a cover works; unselected means the cover is untouched.
 

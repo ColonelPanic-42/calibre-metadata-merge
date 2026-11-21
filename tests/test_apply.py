@@ -9,11 +9,12 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qt.core import QAbstractItemDelegate, QApplication, QDialog, Qt
+from qt.core import QAbstractItemDelegate, QApplication, QDialog, QImage, Qt
 from calibre.db.legacy import LibraryDatabase
 from calibre.gui2.actions.edit_metadata import EditMetadataAction
 from calibre.ebooks.metadata import author_to_author_sort, title_sort
 from calibre.ebooks.metadata.book.base import Metadata
+from calibre.utils.img import Canvas
 
 from support import model, module
 
@@ -89,6 +90,28 @@ class ApplyTests(unittest.TestCase):
         self.assertIsNone(current.pubdate)
         self.assertEqual(current.languages, [])
 
+    def test_selected_cover_write_and_stored_image(self):
+        self.assertIsNone(adapter.read_cover(self.db, self.book_id))
+        data = Canvas(240, 360, '#285078').export()
+        cover = model.CoverResult('Cover source', 240, 360, 'jpeg', data)
+        writes = planner.plan_writes(self.current, {}, selected_cover=cover)
+        with patch.object(self.db.new_api, 'set_cover', wraps=self.db.new_api.set_cover) as setter:
+            self.assertEqual(adapter.apply_plan(self.db, self.book_id, writes), ['cover'])
+            setter.assert_called_once_with({self.book_id: data})
+        stored = QImage.fromData(adapter.read_cover(self.db, self.book_id))
+        self.assertEqual((stored.width(), stored.height()), (240, 360))
+        color = stored.pixelColor(100, 100)
+        self.assertLess(abs(color.red() - 40) + abs(color.green() - 80) + abs(color.blue() - 120), 10)
+
+    def test_unselected_cover_is_untouched(self):
+        self.db.new_api.set_cover({self.book_id: Canvas(80, 120).export()})
+        original = adapter.read_cover(self.db, self.book_id)
+        with patch.object(self.db.new_api, 'set_cover') as setter:
+            adapter.apply_plan(self.db, self.book_id, planner.plan_writes(self.current, {'publisher': 'Changed'}))
+            adapter.apply_plan(self.db, self.book_id, planner.plan_writes(self.current, {}))
+            setter.assert_not_called()
+        self.assertEqual(adapter.read_cover(self.db, self.book_id), original)
+
     def review(self):
         dialog = dialog_module.MetadataMergeDialog(self.current)
         view = Mock()
@@ -130,6 +153,20 @@ class ApplyTests(unittest.TestCase):
         action.gui.tags_view.recount_after_metadata_edit.assert_not_called()
         action.gui.refresh_cover_browser.assert_not_called()
         action.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit.assert_not_called()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_dialog_cover_only_apply_refreshes_cover_browser(self):
+        dialog, _, action = self.review()
+        cover = model.CoverResult('Cover source', 240, 360, 'jpeg', Canvas(240, 360).export())
+        dialog.add_cover(cover)
+        dialog.covers.setCurrentRow(1)
+        with patch.object(self.db.new_api, 'set_field') as fields:
+            dialog.apply_next.click()
+            fields.assert_not_called()
+        action.gui.refresh_cover_browser.assert_called_once_with()
+        action.gui.tags_view.recount_after_metadata_edit.assert_called_once_with()
+        stored = QImage.fromData(adapter.read_cover(self.db, self.book_id))
+        self.assertEqual((stored.width(), stored.height()), (240, 360))
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
     def test_invalid_required_values_keep_dialog_open(self):
