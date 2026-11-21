@@ -1,0 +1,248 @@
+"""Run using calibre-debug -e tests/test_fetch.py (isolated profile)."""
+
+import importlib
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+from threading import Event, Timer, current_thread
+import time
+import types
+import unittest
+from unittest.mock import patch
+
+from qt.core import QApplication
+from calibre.ebooks.metadata.book.base import Metadata
+from calibre.ebooks.metadata.sources.base import Source
+from calibre.ebooks.metadata.sources.prefs import msprefs
+from calibre.utils.img import Canvas
+from calibre.utils.date import UNDEFINED_DATE
+
+
+ROOT = Path(__file__).resolve().parents[1]
+package = types.ModuleType('merge_under_test')
+package.__path__ = [str(ROOT)]
+sys.modules[package.__name__] = package
+fetch = importlib.import_module('merge_under_test.fetch')
+model = importlib.import_module('merge_under_test.model')
+core = importlib.import_module('calibre.ebooks.metadata.sources.identify')
+covers = importlib.import_module('calibre.ebooks.metadata.sources.covers')
+
+
+class FakeSource(Source):
+    capabilities = frozenset({'identify', 'cover'})
+    version = (1, 0, 0)
+    has_html_comments = True
+
+    def __init__(self, name, behavior='ok'):
+        self.name = 'Merge test ' + name
+        super().__init__(None)
+        self.behavior = behavior
+        self.release = Event()
+        self.entered = Event()
+        self.received_abort = None
+        self.prefs['ignore_fields'] = ['publisher']
+
+    def identify(self, log, result_queue, abort, **kwargs):
+        self.received_abort = abort
+        self.entered.set()
+        if self.behavior == 'hang':
+            self.release.wait(5)
+            return
+        if self.behavior == 'error':
+            raise ValueError('HTTP Error 403: Forbidden')
+        if self.behavior == 'plain_error':
+            raise RuntimeError('source exploded')
+        if self.behavior == 'empty':
+            return
+        if self.behavior == 'self_abort':
+            abort.set()
+            return
+        mi = Metadata('Unknown' if self.behavior == 'junk' else 'Cafe\u0301',
+                      ['Unknown'] if self.behavior == 'junk' else ['Martha Wells'])
+        mi.set_identifiers({'openlibrary': 'OL26500848M'})
+        if self.behavior == 'isbn':
+            mi.set_identifiers({'isbn': '9780765397539'})
+        mi.publisher = 'Ignored publisher'
+        mi.rating = 4.1
+        mi.pubdate = datetime(2017, 5, 2, 7, tzinfo=timezone.utc)
+        if self.behavior == 'undefined':
+            mi.pubdate = UNDEFINED_DATE
+        mi.languages = ['eng']
+        mi.comments = '<p>Raw HTML</p>'
+        self.mi = mi
+        result_queue.put(mi)
+
+    def download_cover(self, log, result_queue, abort, **kwargs):
+        self.received_abort = abort
+        self.entered.set()
+        if self.behavior == 'hang':
+            self.release.wait(5)
+            return
+        if self.behavior == 'error':
+            raise ValueError('HTTP Error 403: Forbidden')
+        if self.behavior == 'empty':
+            return
+        data = b'garbage' if self.behavior == 'invalid' else Canvas(80, 120, '#ff0000').export()
+        result_queue.put((self, data))
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.plugins = []
+        self.patchers = [patch.object(fetch, 'patch_plugins'),
+                         patch.object(fetch, 'metadata_plugins', self.enumerate),
+                         patch.object(core, 'metadata_plugins', self.enumerate),
+                         patch.object(covers, 'metadata_plugins', self.enumerate)]
+        for patcher in self.patchers:
+            patcher.start()
+        self.old_txt = msprefs['txt_comments']
+        msprefs['txt_comments'] = False
+        self.identity = model.Identity('All Systems Red', ['Martha Wells'], {'isbn': '9780765397539'})
+
+    def tearDown(self):
+        for plugin in self.plugins:
+            plugin.release.set()
+        msprefs['txt_comments'] = self.old_txt
+        for patcher in reversed(self.patchers):
+            patcher.stop()
+
+    def enumerate(self, capabilities):
+        return iter(self.plugins)
+
+    def source(self, name, behavior='ok'):
+        source = FakeSource(name, behavior)
+        self.plugins.append(source)
+        return source
+
+    def test_core_success_empty_error_junk_and_progress(self):
+        for behavior in ('ok', 'empty', 'error', 'junk'):
+            self.source(behavior, behavior)
+        callbacks = []
+        outcomes = fetch.fetch_all(self.identity, progress_cb=lambda o: callbacks.append((o, current_thread())), timeout=2)
+        self.assertEqual([o.status for o in outcomes], ['ok', 'empty', 'error', 'empty'])
+        self.assertEqual(len(callbacks), 4)
+        self.assertTrue(all(t is not current_thread() for _, t in callbacks))
+        self.assertTrue(all(o.elapsed > 0 for o in outcomes))
+        result = outcomes[0].results[0]
+        self.assertEqual(result.source_name, self.plugins[0].name)
+        self.assertEqual(result.title, 'Café')
+        self.assertIsNone(result.publisher)
+        self.assertEqual(result.rating, 4.1)
+        self.assertIsInstance(result.rating, float)
+        self.assertEqual(result.pubdate, datetime(2017, 5, 2, 7, tzinfo=timezone.utc))
+        self.assertEqual(result.languages, ['eng'])
+        self.assertEqual(result.comments, '<p>Raw HTML</p>')
+        self.assertIsNot(result.identifiers, self.plugins[0].mi.identifiers)
+        self.assertEqual(result.relevance, 0)
+        self.assertEqual(outcomes[2].error, 'HTTP 403')
+        self.assertIn('Traceback (most recent call last):', outcomes[2].log)
+        self.assertIn('Plugin Merge test error failed', outcomes[2].log)
+        self.assertIn('Dropped 1 junk result', outcomes[3].log)
+
+    def test_timeout_does_not_block_success(self):
+        hanging = self.source('hang', 'hang')
+        self.source('ok')
+        started = time.monotonic()
+        outcomes = fetch.fetch_all(self.identity, timeout=0.5)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual([o.status for o in outcomes], ['error', 'ok'])
+        self.assertEqual(outcomes[0].error, 'timed out')
+        self.assertTrue(hanging.received_abort.is_set())
+
+    def test_isbn_rating_merge_undefined_date_and_exception_summary(self):
+        self.source('isbn', 'isbn')
+        self.source('undefined', 'undefined')
+        self.source('plain_error', 'plain_error')
+        outcomes = fetch.fetch_all(self.identity, timeout=2)
+        self.assertEqual(outcomes[0].results[0].rating, 4.0)
+        self.assertIsNone(outcomes[1].results[0].pubdate)
+        self.assertEqual(outcomes[2].status, 'error')
+        self.assertEqual(outcomes[2].error, 'RuntimeError: source exploded')
+
+    def test_shared_abort_does_not_block_success(self):
+        hanging = self.source('hang', 'hang')
+        self.source('ok')
+        abort = Event()
+        timer = Timer(0.4, abort.set)
+        timer.start()
+        started = time.monotonic()
+        try:
+            outcomes = fetch.fetch_all(self.identity, abort=abort, timeout=3)
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual([o.status for o in outcomes], ['aborted', 'ok'])
+        self.assertTrue(hanging.received_abort.is_set())
+
+    def test_source_abort_is_not_shared(self):
+        self.source('self_abort', 'self_abort')
+        self.source('ok')
+        abort = Event()
+        outcomes = fetch.fetch_all(self.identity, abort=abort, timeout=2)
+        self.assertFalse(abort.is_set())
+        self.assertEqual([o.status for o in outcomes], ['empty', 'ok'])
+        self.assertIsNot(self.plugins[0].received_abort, self.plugins[1].received_abort)
+
+    def test_defaults_filter_configuration_and_empty_input(self):
+        unconfigured = self.source('unconfigured')
+        unconfigured.is_configured = lambda: False
+        self.assertEqual(fetch.fetch_all(self.identity), [])
+        self.assertEqual(fetch.fetch_covers(self.identity), [])
+        self.assertFalse(unconfigured.entered.is_set())
+        self.assertEqual(fetch.fetch_all(self.identity, sources=[]), [])
+        self.assertEqual(fetch.fetch_covers(self.identity, sources=[]), [])
+
+    def test_pre_aborted_and_invalid_timeout(self):
+        source = self.source('ok')
+        abort = Event()
+        abort.set()
+        outcomes = fetch.fetch_all(self.identity, abort=abort)
+        self.assertEqual(outcomes[0].status, 'aborted')
+        self.assertFalse(source.entered.is_set())
+        with self.assertRaises(ValueError):
+            fetch.fetch_all(self.identity, timeout=0)
+
+    def test_covers_validation_error_and_logs(self):
+        for behavior in ('ok', 'invalid', 'error', 'empty'):
+            self.source(behavior, behavior)
+        progress = []
+        result = fetch.fetch_covers(self.identity, progress_cb=progress.append, timeout=2)
+        self.assertEqual(len(result), 1)
+        self.assertEqual((result[0].width, result[0].height), (80, 120))
+        self.assertTrue(result[0].data)
+        outcomes = {o.source_name: o for o in progress}
+        self.assertEqual(outcomes[self.plugins[0].name].status, 'ok')
+        invalid = outcomes[self.plugins[1].name]
+        self.assertEqual(invalid.status, 'empty')
+        self.assertIn('Invalid cover from', invalid.log)
+        self.assertEqual(outcomes[self.plugins[2].name].error, 'HTTP 403')
+        self.assertEqual(outcomes[self.plugins[3].name].status, 'empty')
+
+    def test_cover_timeout_and_abort(self):
+        for aborting in (False, True):
+            with self.subTest(aborting=aborting):
+                self.plugins = []
+                hanging = self.source('cover hang', 'hang')
+                self.source('cover ok')
+                abort = Event()
+                progress = []
+                timer = Timer(0.1, abort.set)
+                if aborting:
+                    timer.start()
+                started = time.monotonic()
+                try:
+                    result = fetch.fetch_covers(self.identity, abort=abort, progress_cb=progress.append, timeout=0.3)
+                finally:
+                    timer.cancel()
+                    hanging.release.set()
+                self.assertLess(time.monotonic() - started, 0.8)
+                self.assertEqual(len(result), 1)
+                outcome = next(o for o in progress if o.source_name == hanging.name)
+                self.assertEqual(outcome.status, 'aborted' if aborting else 'error')
+                self.assertTrue(hanging.received_abort.is_set())
+
+
+if __name__ == '__main__':
+    app = QApplication([])
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(FetchTests))
+    raise SystemExit(not result.wasSuccessful())

@@ -39,12 +39,12 @@ Acceptance: skeleton installs and opens; SPIKE.md answers (a) to (d) with eviden
 
 ### M1: fetch layer
 
-- `fetch.py` exposes something like `fetch_all(identity, sources, abort, progress_cb)` returning one `SourceOutcome` per source: status (running, ok, empty, error, aborted), results list, log (HTML), elapsed seconds.
-- Each source runs in its own thread with its own thread-safe log and a shared abort Event. A slow or hung source must not block the others; a hard timeout marks it as error.
+- `fetch.py` exposes `fetch_all(identity, sources=None, abort=None, progress_cb=None, timeout=60)` returning one `SourceOutcome` per source: status (running, ok, empty, error, aborted), results list, log (plain text; HTML rendering in M7), elapsed seconds and short error reason.
+- Each source runs in its own thread with its own thread-safe log and its own abort Event. A caller's shared abort propagates to those events, never the other way around: core identify may set a source event itself. A slow or hung source must not block the others; a hard timeout marks it as error. Daemonized third-party code cannot be forcibly killed by Python threads.
 - Apply the same normalisation the core pipeline applies to results (as found in M0). Drop junk results.
 - Respect Calibre's own enabled/disabled source settings by default. The user's setup has Amazon.com disabled.
 - Covers: fetch from each cover-capable source, returning source name, width, height, format and bytes; skip invalid images.
-- Pure model types hold plain Python values only (str, list, dict, date, int), so tests do not need Calibre.
+- Pure model types hold plain Python values only (including timezone-aware datetime, float and bytes), so tests do not need Calibre. Downloaded rating values remain on the 0–5 scale.
 - Tests: fake sources that succeed, return nothing, raise, return junk, and hang (abort test).
 
 Acceptance: tests pass; with real sources reachable, the fixture book produces per-source outcomes broadly matching the fixtures section.
@@ -170,7 +170,7 @@ Covers: Apple Books 1556x2475; Goodreads 1500x2400; Open Library 313x500; Fictio
 ## Known traps
 
 - Published dates: the three sources report timestamps with different times of day. Tests should run with `TZ=Australia/Brisbane` (the user's timezone) and expect these to display as calendar dates 2017-05-01 (FictionDB), 2017-05-02 (Goodreads), 2017-05-02 (Google). Verify how Calibre itself converts and displays pubdate before choosing the comparison rule.
-- Rating: downloaded `Metadata.rating` is on a 0–5 scale; the core merge rounds the average (observed Goodreads direct 4.1 versus merged 4). Library writes expect 0–10: bulk worker and single-book editor multiply by 2. `Metadata` is also used for library values, so do not assume one scale for every instance. Render and compare consistently in half-stars or stars; add a test in M1/M3.
+- Rating: downloaded `Metadata.rating` is on a 0–5 scale; the core merge rounds the average when it invokes ISBNMerge.merge (observed Goodreads direct 4.1 versus merged 4). An ISBN-less result that bypasses that merge can retain 4.1; do not round again in the adapter. Library writes expect 0–10: bulk worker and single-book editor multiply by 2. `Metadata` is also used for library values, so do not assume one scale for every instance. Render and compare consistently in half-stars or stars; fetch behavior is tested in M1, write conversion belongs in M3.
 - Comments: Google's blurb is already run together inside a single paragraph in the HTML it returns, so no preview logic can fix it. The preview must still behave sensibly (collapse whitespace, no crash on odd markup).
 - Comments from FictionDB are truncated at the source; the expand view should show that honestly rather than hide it.
 - Languages: compare codes, not display names.
