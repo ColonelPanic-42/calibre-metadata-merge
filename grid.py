@@ -40,6 +40,7 @@ class MetadataGrid(QTableWidget):
         self.active_editor = None
         self.render_pending = False
         self.render_scheduled = False
+        self.column_keys = ()
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.setItemDelegate(ResultDelegate(self))
@@ -56,6 +57,8 @@ class MetadataGrid(QTableWidget):
             return
         self.render_pending = False
         focused = (self.currentRow(), self.currentColumn())
+        focused_key = self.column_keys[focused[1] - 1] if 0 < focused[1] <= len(self.column_keys) else None
+        self.column_keys = tuple(column.key for column in self.state.columns)
         blocker = QSignalBlocker(self)
         self.setRowCount(len(FIELDS))
         self.setColumnCount(len(self.state.columns) + 1)
@@ -99,7 +102,7 @@ class MetadataGrid(QTableWidget):
         self.horizontalHeader().setStretchLastSection(True)
         self.resizeRowsToContents()
         if focused[0] >= 0 and focused[1] < self.columnCount():
-            self.setCurrentCell(*focused)
+            self.setCurrentCell(focused[0], self.column_keys.index(focused_key) + 1 if focused_key else focused[1])
         del blocker
 
     def schedule_render(self):
@@ -112,13 +115,13 @@ class MetadataGrid(QTableWidget):
         self.render()
 
     def select_cell(self, row, column):
-        if column > 0 and self.state.select(FIELDS[row], self.state.columns[column - 1].key):
+        if 0 < column <= len(self.column_keys) and self.state.select(FIELDS[row], self.column_keys[column - 1]):
             self.render()
             self.changed.emit()
 
     def take_column(self, column):
-        if column > 0 and self.state.columns[column - 1].key != RESULT:
-            self.state.take_all(self.state.columns[column - 1].key)
+        if 0 < column <= len(self.column_keys) and self.column_keys[column - 1] != RESULT:
+            self.state.take_all(self.column_keys[column - 1])
             self.render()
             self.changed.emit()
 
@@ -147,7 +150,7 @@ class MetadataGrid(QTableWidget):
         if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
             row, column = self.currentRow(), self.currentColumn()
             if row >= 0 and column > 0:
-                if column == self.columnCount() - 1:
+                if self.column_keys[column - 1] == RESULT:
                     self.editItem(self.item(row, column))
                 else:
                     self.select_cell(row, column)

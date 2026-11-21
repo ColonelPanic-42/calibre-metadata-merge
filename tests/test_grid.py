@@ -182,6 +182,26 @@ class GridTests(unittest.TestCase):
                 self.assertEqual(grid.item(0, 4).text(), expected)
                 dialog.close()
 
+    def test_deferred_result_header_keeps_its_rendered_mapping(self):
+        dialog = dialog_module.MetadataMergeDialog(self.current)
+        dialog.show()
+        grid = dialog.grid
+        grid.setCurrentCell(0, 2)
+        key(grid, Qt.Key.Key_F2)
+        editor = grid.active_editor
+        editor.setText('Pending title')
+        before = repr(dialog.state.fields)
+        dialog.add_outcome(self.outcomes[0])
+        self.assertEqual(grid.horizontalHeaderItem(2).text(), 'Result')
+        grid.horizontalHeader().sectionClicked.emit(2)
+        grid.cellClicked.emit(0, 2)
+        self.assertEqual(repr(dialog.state.fields), before)
+        self.assertEqual(editor.text(), 'Pending title')
+        key(editor, Qt.Key.Key_Return)
+        self.assertEqual(dialog.state.fields['title'].value, 'Pending title')
+        self.assertEqual(grid.currentColumn(), 3)
+        dialog.close()
+
     def test_screenshot(self):
         self.grid.cellClicked.emit(0, 4)
         self.grid.cellClicked.emit(2, 2)
