@@ -126,7 +126,7 @@ class GridTests(unittest.TestCase):
         self.assertEqual(len(dialog.state.columns), 3)
 
     def test_no_selection(self):
-        fake = SimpleNamespace(gui=SimpleNamespace(library_view=SimpleNamespace(get_selected_ids=lambda: [])))
+        fake = SimpleNamespace(dialogs=set(), gui=SimpleNamespace(library_view=SimpleNamespace(get_selected_ids=lambda: [])))
         fake.gui.current_view = lambda: fake.gui.library_view
         with patch.object(ui, 'info_dialog') as info, patch.object(ui, 'read_current') as read:
             ui.MetadataMergeAction.show_dialog(fake)
@@ -143,6 +143,21 @@ class GridTests(unittest.TestCase):
             thread.assert_not_called()
         self.assertEqual(ui.MetadataMergeAction.dont_add_to,
                          {'toolbar-device', 'context-menu-device', 'menubar-device'})
+
+    def test_existing_review_is_activated_without_fetch(self):
+        library = object()
+        fake = SimpleNamespace(dialogs={self.dialog},
+                               gui=SimpleNamespace(library_view=library, current_view=lambda: library))
+        with patch.object(self.dialog, 'raise_') as raise_dialog, patch.object(self.dialog, 'activateWindow') as activate, \
+                patch.object(ui, 'read_current') as read, patch.object(ui, 'Thread') as thread, \
+                patch.object(ui, 'update_sources') as update:
+            ui.MetadataMergeAction.show_dialog(fake)
+            ui.MetadataMergeAction.show_dialog(fake)
+            self.assertEqual(raise_dialog.call_count, 2)
+            self.assertEqual(activate.call_count, 2)
+            read.assert_not_called()
+            thread.assert_not_called()
+            update.assert_not_called()
 
     def test_progress_does_not_replace_unfinished_editor(self):
         for finish in (Qt.Key.Key_Return, Qt.Key.Key_Escape):

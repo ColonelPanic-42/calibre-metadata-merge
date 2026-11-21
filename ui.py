@@ -31,6 +31,13 @@ class MetadataMergeAction(InterfaceAction):
         if self.gui.current_view() is not self.gui.library_view:
             info_dialog(self.gui, 'Metadata Merge', 'Switch to the library to review metadata.', show=True)
             return
+        if self.dialogs:
+            dialog = next(iter(self.dialogs))
+            if dialog.isMinimized():
+                dialog.showNormal()
+            dialog.raise_()
+            dialog.activateWindow()
+            return
         ids = self.gui.library_view.get_selected_ids()
         if not ids:
             info_dialog(self.gui, 'Metadata Merge', 'Select a book to review metadata.', show=True)
