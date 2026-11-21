@@ -75,7 +75,6 @@ def parse_manual(field, text):
         return text
     if field == 'authors':
         text = text.replace('&&', '\uffff')
-        text = re.sub(r'(?i),?\s+(and|with)\s+', '&', text)
         return [author.strip().replace('\uffff', '&') for author in text.split('&') if author.strip()]
     if field == 'series':
         match = re.fullmatch(r'(.+?)\s*\[([^\[\]]+)\]', text)

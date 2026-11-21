@@ -100,6 +100,11 @@ def test_escaped_author_ampersands():
     edited = text.edit_text('authors', authors)
     assert edited == 'A && B & C & D &&&& E'
     assert text.parse_manual('authors', edited) == authors
-    assert text.parse_manual('authors', 'A && B and C, with D') == ['A & B', 'C', 'D']
+    assert text.parse_manual('authors', 'A && B & C & D') == ['A & B', 'C', 'D']
     assert text.edit_text('authors', []) == ''
     assert text.parse_manual('authors', ' & & ') == []
+
+
+def test_author_names_containing_and_with_round_trip():
+    authors = ['American Academy of Arts and Sciences', 'An Author with Friends']
+    assert text.parse_manual('authors', text.edit_text('authors', authors)) == authors
