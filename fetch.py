@@ -47,7 +47,8 @@ def _error_from_log(text):
 
 def _convert(name, mi, relevance):
     return SourceResult(
-        source_name=name, title=mi.title or '', authors=list(mi.authors or []),
+        source_name=name, title='' if mi.is_null('title') else mi.title,
+        authors=[] if mi.is_null('authors') else list(mi.authors),
         series=mi.series, series_index=float(mi.series_index) if mi.series_index is not None else None,
         tags=list(mi.tags or []), publisher=mi.publisher, pubdate=mi.pubdate,
         rating=float(mi.rating) if mi.rating is not None else None,
