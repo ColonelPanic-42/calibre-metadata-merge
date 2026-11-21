@@ -1,0 +1,187 @@
+# Implementation plan
+
+## Architecture and repo layout
+
+The repo root is the plugin root. A build script zips it (excluding tests and docs) into an installable plugin.
+
+```text
+plugin-import-name-calibre_metadata_merge.txt   (empty file; enables multi-file plugin imports)
+__init__.py     InterfaceActionBase wrapper only; no GUI imports
+ui.py           InterfaceAction: action_spec, genesis, launch dialog
+config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
+fetch.py        adapter: per-source fetch in threads, per-source logs, covers
+model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
+textutil.py     pure: html to text, previews, value normalisation
+applyplan.py    pure: diff Current vs Result into a list of field writes
+apply.py        adapter: execute a plan via db.new_api
+dialog.py       main dialog
+grid.py         grid widget, cells, chips
+editors.py      comments editor panel
+logview.py      per-source log dialog
+tests/          pytest for pure modules; calibre-debug tests for adapters and GUI
+build.py        zips the plugin
+docs/PLAN.md, docs/SPIKE.md
+```
+
+The plugin must install with `calibre-customize -b .` from the repo root and be loadable by the zip. Dev loop: `calibre-debug -s; calibre-customize -b /path/to/repo; calibre`.
+
+## Milestones
+
+### M0: environment and feasibility spike
+
+- Install Calibre 9.18.0 in the sandbox (the official Linux binary installer, pinned to that version). Document the exact steps. For headless Qt use `QT_QPA_PLATFORM=offscreen`. Confirm `calibre-debug -e script.py` runs.
+- Skeleton plugin: installs, adds an action, opens an empty dialog.
+- Spike script: for the fixture book (title All Systems Red, author Martha Wells, isbn 9780765397539), call the core identify function once per enabled source with that source as the only allowed plugin, each in its own thread, and print the results and logs.
+- Questions to answer in `docs/SPIKE.md`: (a) does the single-source option exist in 9.18.0 and what is its exact signature; (b) do the browser-automation based sources (the log shows calibre/web/automate) work when called from a thread in the GUI process, or only via the worker machinery used by bulk download; (c) what the returned Metadata objects look like, including how junk results (title and authors both Unknown) appear; (d) how covers are fetched per source.
+- If the sandbox cannot reach the metadata sites, say so and rely on the fixtures below for everything except (a) and (b).
+
+Acceptance: skeleton installs and opens; SPIKE.md answers (a) to (d) with evidence or states plainly what could not be tested.
+
+### M1: fetch layer
+
+- `fetch.py` exposes something like `fetch_all(identity, sources, abort, progress_cb)` returning one `SourceOutcome` per source: status (running, ok, empty, error, aborted), results list, log (HTML), elapsed seconds.
+- Each source runs in its own thread with its own thread-safe log and a shared abort Event. A slow or hung source must not block the others; a hard timeout marks it as error.
+- Apply the same normalisation the core pipeline applies to results (as found in M0). Drop junk results.
+- Respect Calibre's own enabled/disabled source settings by default. The user's setup has Amazon.com disabled.
+- Covers: fetch from each cover-capable source, returning source name, width, height, format and bytes; skip invalid images.
+- Pure model types hold plain Python values only (str, list, dict, date, int), so tests do not need Calibre.
+- Tests: fake sources that succeed, return nothing, raise, return junk, and hang (abort test).
+
+Acceptance: tests pass; with real sources reachable, the fixture book produces per-source outcomes broadly matching the fixtures section.
+
+### M2: grid with single-value rows
+
+- Dialog layout: header (book title/author, position in queue), the grid, cover strip placeholder, status chip row, footer buttons (Previous, Cancel, Apply and next).
+- Rows: title, authors, series (name plus index as one unit), publisher, published, rating, languages. Later milestones add tags, identifiers, comments.
+- Columns: Field, Current, one per source that returned data, Result. Sources with no results are hidden from the columns (they appear in the chip row, see M7).
+- Click a source cell to copy it to Result and mark it selected. Default selection is Current for every row.
+- Cell states: same as Current is dimmed; source has nothing is a dash and not clickable; differs from Current is normal weight; selected is highlighted.
+- Column header action: 'Take all from this source', including the Current column (this replaces any separate reset button).
+- Result cells are editable by hand. Editing marks the row as a manual value.
+- Use the Qt palette and theme colours, not hard-coded colours, so KDE and Calibre dark themes work. Keyboard: arrow keys move, Enter selects.
+- Tests: selection logic in pure code; offscreen Qt smoke test that builds the dialog from fixtures, simulates clicks, and asserts Result values.
+
+Acceptance: with fixture data the grid renders, hidden/dimmed/dash states are correct, selection and 'take all' work, manual edit works.
+
+### M3: apply
+
+- `applyplan.py` compares Current and Result and returns writes only for changed fields.
+- `apply.py` executes the plan with the new\_api calls found in M0 (expected: set\_field per field, set\_cover). Series name and index are written together. After applying, refresh the library view for that book.
+- Wire 'Apply' for a single selected book.
+- Tests with a temporary library: create a book with known metadata, apply a plan, read back and assert; assert unchanged fields are not written.
+
+Acceptance: tests pass; the user can apply a result to a real book in the GUI (manual check).
+
+### M4: covers
+
+- Cover strip below the grid: Current plus one thumbnail per fetched cover, labelled with source and pixel size. Click to select. Default is Current. Selected cover is applied with the rest.
+- Thumbnails load lazily; large images are scaled down for display only.
+
+Acceptance: selecting and applying a cover works; unselected means the cover is untouched.
+
+### M5: merge rows (tags, identifiers, comments)
+
+- Tags: cell shows each tag as a toggle chip. Clicking the cell background replaces Result tags with that source's tags; clicking a chip adds or removes that tag. De-duplicate case-insensitively. Keep tag text exactly as given (for example 'Androids; Robots & Artificial Intelligences' is one tag).
+- Identifiers: key:value chips. Result starts as Current's identifiers. Clicking a chip adds that identifier. Same key with a different value is flagged as a conflict and selecting one replaces the other. Never drop an existing identifier unless the user removes its chip.
+- Comments: click replaces Result; shift-click (or a '+' button) appends with a paragraph break. Result stays hand-editable (see M6).
+- These three rows must look and feel different from single-value rows (chips), so the click model is clear.
+
+Acceptance: pure-code tests for each merge rule; GUI smoke test for chip toggling.
+
+### M6: comments preview, expand and editor
+
+- Source comments are HTML. Cell preview is plain text: convert block tags (p, br, div, li, h1 to h6, hr) to newlines first, strip tags, decode entities, collapse whitespace, clip to about 120 characters with an ellipsis. Show a small HTML badge when the raw string contains markup.
+- Expand control per cell opens a read-only rendered HTML view (QTextBrowser; no web engine, no remote resource loading).
+- The Result comments cell opens an editor panel using Calibre's own comments editor widget (`calibre.gui2.comments_editor.Editor`, verify) so the user gets the same WYSIWYG editing as the stock metadata dialog.
+- Row height for comments is clamped to about three lines.
+
+Acceptance: preview and badge logic tested in pure code with the fixture comments; editor round-trips HTML (manual check).
+
+### M7: failure chips and logs
+
+- Chip row under the grid: one chip per failed source (error with short reason, for example HTTP 403) and a quieter list of sources hidden for returning nothing.
+- Clicking a chip opens that source's log in a dialog (rendered HTML log, copy button) with a 'Retry this source' button that re-runs only that source and, if it now returns data, adds its column.
+
+Acceptance: with fake failing sources, chips appear and the log dialog shows the captured log and traceback; retry works.
+
+### M8: multiple books, config, packaging
+
+- Multi-book: queue of selected books with Previous/Next. While the user reviews book N, fetch for book N+1 in the background (bounded concurrency). Closing the dialog aborts all pending fetches cleanly.
+- Config (Preferences, Plugins, Customize): source list (default is Calibre's enabled set), per-source timeout, remember dialog size and column widths.
+- Packaging: `build.py` produces the plugin zip; README with install and usage; version number in the plugin class.
+- Final pass: README lists limitations and the manual test checklist results.
+
+Acceptance: queue works with 3+ books; no thread or process left running after close; zip installs on a clean Calibre profile.
+
+## Out of scope
+
+Changing Calibre core, editing metadata inside book files, custom columns, undo history, Amazon sources, and anything that needs a fork.
+
+# Reference
+
+## Calibre API notes (all verify against v9.18.0)
+
+These are from memory. Confirm each before use.
+
+- Plugin packaging: multi-file plugins need the empty file `plugin-import-name-<name>.txt` and import via `calibre_plugins.<name>.<module>`. The wrapper class in `__init__.py` is an `InterfaceActionBase` with `actual_plugin = 'calibre_plugins.<name>.ui:<Class>'`; the real `InterfaceAction` lives in `ui.py`. Documented in the tutorial.
+- Qt: import from `qt.core`.
+- Source plugins: base class `calibre.ebooks.metadata.sources.base.Source`. Expected methods: `identify(log, result_queue, abort, title=None, authors=None, identifiers={}, timeout=30)` and `download_cover(log, result_queue, abort, title=None, authors=None, identifiers={}, timeout=30, get_best_cover=False)`.
+- Core merge: `calibre/ebooks/metadata/sources/identify.py` has `identify(...)` plus `merge_identify_results` and cleanup helpers. Verify whether `identify` accepts an `allowed_plugins` argument (the plan relies on it). If not, call each plugin's `identify` directly and apply the same fixup and clean-downloaded-metadata steps.
+- Enumerating sources: `calibre.customize.ui.metadata_plugins(['identify'])` and `['cover']`; the disabled set lives in the metadata source prefs (`msprefs`, verify the key).
+- Bulk download internals worth reading: `calibre/gui2/metadata/bulk_download.py`, `calibre/ebooks/metadata/sources/worker.py`, and `calibre/web/automate/` (browser-based workers, camoufox, which the user's log shows failing with a missing `browserforge` module for Google Images).
+- Reference UI code: `calibre/gui2/metadata/diff.py` (CompareSingle and CompareMany; reference only, they are built for exactly two Metadata objects), `calibre/gui2/metadata/single_download.py`, `calibre/gui2/comments_editor.py`.
+- Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. Selected ids via `gui.library_view.get_selected_ids()`; refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Identifiers are a dict and should be merged, not replaced. Languages are stored as ISO 639-2 codes, not display names.
+- Logging: `calibre.utils.logging` (thread-safe log and HTML stream) for per-source logs.
+- Threads: Python threads for fetching, results to the GUI by Qt signals only.
+
+## Field rules
+
+| Field | Click behaviour | Notes |
+| --- | --- | --- |
+| Title, publisher | replace | Google titles may carry a subtitle (see fixtures) |
+| Authors | replace | list of names; display joined with ' & ' |
+| Series | replace | name and index are one unit |
+| Published | replace | compare and show by calendar date in local time (see traps) |
+| Rating | replace | verify scale (see traps) |
+| Languages | replace | sources give 'eng'; Current shows 'English'; normalise before comparing |
+| Tags | replace set, or toggle chips | union merge, case-insensitive de-duplication |
+| Identifiers | add chips | conflicts flagged |
+| Comments | replace, or append | HTML; plain-text preview |
+| Cover | select thumbnail | separate strip |
+
+## Fixtures (from a real Calibre run for All Systems Red, Martha Wells, isbn 9780765397539)
+
+Use these as offline test data. Dates are as the plugins reported them.
+
+Current (in library): title All Systems Red; authors Martha Wells; series The Murderbot Diaries \[1\]; tags Science Fiction, Speculative Fiction; publisher Tom Doherty Associates; published May 2017; rating 4 stars; language English; identifiers goodreads:33387769, google:Zl5s0AEACAAJ, isbn:9780765397539, amazon:B01MYZ8X5C; comments: HTML starting with a bold 'A murderous android discovers itself in All Systems Red...' paragraph, then an italic quote, then the usual blurb paragraphs.
+
+FictionDB: title All Systems Red; authors Martha Wells; series Murderbot Diaries #1; tags Science Fiction, Speculative Fiction; published 2017-04-30T14:00:00+00:00; identifiers fictiondb:all-systems-red\~martha-wells\~1640393, isbn:9780765397539; comments a truncated string ending in 'As a...'; no publisher, language or rating.
+
+Goodreads: title All Systems Red; authors Martha Wells; series The Murderbot Diaries #1; tags Science Fiction, Fantasy, Adult; publisher Tor.com; language eng; published 2017-05-02T07:00:00+00:00; rating reported as 4.1 by the parser; identifiers goodreads:33387769, isbn:9780765397539; comments: four short HTML paragraphs starting 'In a corporate-dominated spacefaring future...' plus a cover-credit line.
+
+Google: title 'All Systems Red: The Murderbot Diaries'; authors Martha Wells; publisher Tor Publishing Group; tags Fiction, Science Fiction, 'Androids; Robots & Artificial Intelligences', Action & Adventure, Crime & Mystery; language eng; published 2017-05-02T05:33:02.841866+00:00; identifiers google:Zl5s0AEACAAJ, isbn:9780765397539; comments: HTML whose first paragraph is a run-together award blurb ('...Best NovellaWinner of the Alex AwardA New York Times...') followed by the real blurb paragraphs and a list of series titles run together.
+
+OpenLibraryPlus: title Unknown, authors Unknown, identifier openlibrary:OL26500848M only. Treat as a junk result; hide the column (the identifier alone is not enough to show it).
+
+Sources with no result or a failure: Barnes & Noble (0 results, matched a URL but could not parse title or authors), ISFDB3 (HTTP 403 forbidden, with traceback), Smashwords Metadata (0 results, search page layout changed), Wikidata (HTTP 429 rate limited), Edelweiss (0 results; plugin warns it returns random books for any query).
+
+Covers: Apple Books 1556x2475; Goodreads 1500x2400; Open Library 313x500; FictionDB 250x400. No cover from Barnes & Noble, ISFDB3, Smashwords, Wikidata, Edelweiss; Google Images failed (browser worker could not start).
+
+## Known traps
+
+- Published dates: the three sources report timestamps with different times of day. Tests should run with `TZ=Australia/Brisbane` (the user's timezone) and expect these to display as calendar dates 2017-05-01 (FictionDB), 2017-05-02 (Goodreads), 2017-05-02 (Google). Verify how Calibre itself converts and displays pubdate before choosing the comparison rule.
+- Rating: the Goodreads parser reports 4.1 but the source summary line showed 2. Confirm the scale of `Metadata.rating` (and how the library stores it) and render and compare consistently in half-stars or stars; add a test.
+- Comments: Google's blurb is already run together inside a single paragraph in the HTML it returns, so no preview logic can fix it. The preview must still behave sensibly (collapse whitespace, no crash on odd markup).
+- Comments from FictionDB are truncated at the source; the expand view should show that honestly rather than hide it.
+- Languages: compare codes, not display names.
+- Series strings differ in form ('Murderbot Diaries #1' vs 'The Murderbot Diaries \[1\]'); normalise index and name separately, and do not silently merge differently named series.
+- Core pipeline cleanup (title and author fixups, tag cleanup) happens in the merge path; make sure per-source results get the same cleanup or the grid will show raw values that differ from what Calibre would write.
+- Thread safety: no widget access from worker threads; abort must stop pending work and not leak threads when the dialog closes.
+
+## Manual test checklist for User (end of each milestone)
+
+1. Plugin installs from the zip on a clean profile and the action appears.
+2. Select All Systems Red, open the dialog, confirm columns for FictionDB, Goodreads and Google and chips for ISFDB3, Wikidata, Barnes & Noble, Smashwords, Edelweiss, OpenLibraryPlus.
+3. Pick publisher from Google, series from Goodreads, tags merged from two sources, edit comments by hand, choose a cover, Apply, and confirm only those fields changed in the library.
+4. Close mid-fetch and confirm Calibre does not hang.
+5. Repeat with 3 selected books and check the next book is already loaded when you move on.
