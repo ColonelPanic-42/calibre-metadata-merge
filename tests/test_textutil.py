@@ -93,3 +93,13 @@ def test_historical_date_fallback(monkeypatch, error):
     parsed = text.parse_manual('pubdate', '1900-01-01')
     assert parsed.date().isoformat() == '1900-01-01'
     assert parsed.utcoffset().total_seconds() == 10 * 3600
+
+
+def test_escaped_author_ampersands():
+    authors = ['A & B', 'C', 'D && E']
+    edited = text.edit_text('authors', authors)
+    assert edited == 'A && B & C & D &&&& E'
+    assert text.parse_manual('authors', edited) == authors
+    assert text.parse_manual('authors', 'A && B and C, with D') == ['A & B', 'C', 'D']
+    assert text.edit_text('authors', []) == ''
+    assert text.parse_manual('authors', ' & & ') == []

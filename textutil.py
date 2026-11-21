@@ -62,6 +62,8 @@ def edit_text(field, value):
         return f'{value:g}'
     if field == 'languages':
         return ', '.join(value)
+    if field == 'authors':
+        return ' & '.join(author.replace('&', '&&') for author in value if author)
     return display(field, value)
 
 
@@ -72,7 +74,9 @@ def parse_manual(field, text):
     if field in ('title', 'publisher'):
         return text
     if field == 'authors':
-        return [x.strip() for x in text.split('&') if x.strip()]
+        text = text.replace('&&', '\uffff')
+        text = re.sub(r'(?i),?\s+(and|with)\s+', '&', text)
+        return [author.strip().replace('\uffff', '&') for author in text.split('&') if author.strip()]
     if field == 'series':
         match = re.fullmatch(r'(.+?)\s*\[([^\[\]]+)\]', text)
         if match:
