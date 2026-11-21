@@ -132,10 +132,11 @@ class MetadataGrid(QTableWidget):
         except ValueError as err:
             message = str(err)
             QTimer.singleShot(0, lambda: self.show_edit_error(row, message))
-            return
+            return False
         self.state.set_manual(field, value)
         self.schedule_render()
         self.changed.emit()
+        return True
 
     def show_edit_error(self, row, message):
         self.render()

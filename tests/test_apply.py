@@ -1,0 +1,160 @@
+"""Run under calibre-debug -e with an isolated config and offscreen Qt."""
+
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from qt.core import QApplication, QDialog, Qt
+from calibre.db.legacy import LibraryDatabase
+from calibre.ebooks.metadata import author_to_author_sort, title_sort
+from calibre.ebooks.metadata.book.base import Metadata
+
+from support import model, module
+
+
+adapter = module('apply')
+planner = module('applyplan')
+ui = module('ui')
+dialog_module = module('dialog')
+fixtures = module('tests.fixtures')
+grid_tests = module('tests.test_grid')
+
+
+class ApplyTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = TemporaryDirectory(prefix='m3-test-library-', dir=Path.home() / 'calibre-dev')
+        self.db = LibraryDatabase(self.directory.name)
+        mi = Metadata('Original title', ['Jane Doe'])
+        mi.series, mi.series_index = 'Original series', 2.0
+        mi.publisher, mi.rating, mi.languages = 'Original publisher', 8, ['eng']
+        mi.pubdate = fixtures.date('2017-05-01T00:00:00+10:00')
+        mi.tags, mi.comments = ['Keep tag'], '<p>Keep comments</p>'
+        mi.set_identifiers({'isbn': '9780765397539'})
+        self.book_id = self.db.new_api.create_book_entry(mi)
+        self.current = adapter.read_current(self.db, self.book_id)
+
+    def tearDown(self):
+        QApplication.processEvents()
+        self.db.close()
+        self.directory.cleanup()
+
+    def test_apply_changed_fields_sorts_and_no_unrelated_writes(self):
+        date = fixtures.date('2018-05-02T07:00:00+00:00')
+        result = dict(title='The New Title', authors=['John Smith'], series=('New series', 3.5),
+                      publisher='New publisher', pubdate=date, rating=4.9, languages=['fra'])
+        writes = planner.plan_writes(self.current, result)
+        with patch.object(self.db.new_api, 'set_field', wraps=self.db.new_api.set_field) as setter:
+            written = adapter.apply_plan(self.db, self.book_id, writes)
+        expected = ['title', 'authors', 'series', 'series_index', 'publisher', 'pubdate', 'rating', 'languages']
+        self.assertEqual(written, expected)
+        self.assertEqual([call.args[0] for call in setter.call_args_list], expected)
+        mi = self.db.new_api.get_metadata(self.book_id)
+        self.assertEqual((mi.title, mi.authors), ('The New Title', ['John Smith']))
+        self.assertEqual((mi.series, mi.series_index), ('New series', 3.5))
+        self.assertEqual((mi.publisher, mi.rating, mi.languages), ('New publisher', 9, ['fra']))
+        self.assertEqual(mi.pubdate, date)
+        self.assertEqual(mi.title_sort, title_sort('The New Title'))
+        self.assertEqual(mi.author_sort, author_to_author_sort('John Smith'))
+        self.assertEqual((mi.tags, mi.comments), (['Keep tag'], '<p>Keep comments</p>'))
+        self.assertEqual(mi.get_identifiers(), {'isbn': '9780765397539'})
+
+    def test_unchanged_fields_and_empty_plan_never_written(self):
+        result = {field: model.field_value(self.current, field) for field in model.FIELDS}
+        result['publisher'] = 'Only publisher changed'
+        with patch.object(self.db.new_api, 'set_field', wraps=self.db.new_api.set_field) as setter:
+            self.assertEqual(adapter.apply_plan(self.db, self.book_id, planner.plan_writes(self.current, result)), ['publisher'])
+            self.assertEqual(setter.call_count, 1)
+            setter.assert_called_with('publisher', {self.book_id: 'Only publisher changed'})
+            setter.reset_mock()
+            self.assertEqual(adapter.apply_plan(self.db, self.book_id, []), [])
+            setter.assert_not_called()
+
+    def test_clear_optional_fields_and_index_only(self):
+        writes = planner.plan_writes(self.current, {'series': ('Original series', 4.0)})
+        adapter.apply_plan(self.db, self.book_id, writes)
+        self.assertEqual(self.db.new_api.get_metadata(self.book_id).series_index, 4.0)
+        writes = planner.plan_writes(adapter.read_current(self.db, self.book_id),
+                                    dict(series=(None, None), publisher=None, rating=None, pubdate=None, languages=[]))
+        adapter.apply_plan(self.db, self.book_id, writes)
+        current = adapter.read_current(self.db, self.book_id)
+        self.assertIsNone(current.series)
+        self.assertIsNone(current.publisher)
+        self.assertIsNone(current.rating)
+        self.assertIsNone(current.pubdate)
+        self.assertEqual(current.languages, [])
+
+    def review(self):
+        dialog = dialog_module.MetadataMergeDialog(self.current)
+        view = Mock()
+        view.currentIndex.return_value.row.return_value = 3
+        action = SimpleNamespace(gui=SimpleNamespace(current_db=self.db, library_view=view))
+        dialog.apply_requested.connect(lambda: ui.MetadataMergeAction.apply_review(action, dialog, self.db, self.book_id))
+        dialog.show()
+        QApplication.processEvents()
+        self.addCleanup(dialog.close)
+        return dialog, view, action
+
+    def test_dialog_apply_refreshes_row_and_details_then_closes(self):
+        dialog, view, _ = self.review()
+        dialog.state.set_manual('publisher', 'Applied through dialog')
+        dialog.apply_next.click()
+        self.assertEqual(self.db.new_api.get_metadata(self.book_id).publisher, 'Applied through dialog')
+        view.model.return_value.refresh_ids.assert_called_once_with([self.book_id], current_row=3)
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.assertTrue(dialog.closed)
+        self.assertTrue(dialog.abort.is_set())
+
+    def test_empty_plan_closes_without_writes_or_refresh(self):
+        dialog, view, _ = self.review()
+        with patch.object(self.db.new_api, 'set_field') as setter:
+            dialog.apply_next.click()
+            setter.assert_not_called()
+        view.model.return_value.refresh_ids.assert_not_called()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_invalid_required_values_keep_dialog_open(self):
+        for field, value in [('title', ''), ('authors', [])]:
+            dialog, view, _ = self.review()
+            dialog.state.set_manual(field, value)
+            with patch.object(ui, 'error_dialog') as error, patch.object(self.db.new_api, 'set_field') as setter:
+                dialog.apply_next.click()
+                error.assert_called_once()
+                setter.assert_not_called()
+            self.assertTrue(dialog.isVisible())
+            view.model.return_value.refresh_ids.assert_not_called()
+            dialog.close()
+
+    def test_apply_commits_open_result_editor(self):
+        dialog, _, _ = self.review()
+        dialog.grid.setCurrentCell(model.FIELDS.index('publisher'), 2)
+        grid_tests.key(dialog.grid, Qt.Key.Key_F2)
+        dialog.grid.active_editor.setText('Unfinished edit applied')
+        dialog.request_apply()
+        self.assertEqual(self.db.new_api.get_metadata(self.book_id).publisher, 'Unfinished edit applied')
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+
+    def test_changed_library_or_write_error_keeps_review_open(self):
+        dialog, view, action = self.review()
+        dialog.state.set_manual('publisher', 'New publisher')
+        action.gui.current_db = object()
+        with patch.object(ui, 'error_dialog') as error, patch.object(self.db.new_api, 'set_field') as setter:
+            dialog.apply_next.click()
+            error.assert_called_once()
+            setter.assert_not_called()
+        action.gui.current_db = self.db
+        with patch.object(ui, 'error_dialog') as error, patch.object(self.db.new_api, 'set_field', side_effect=OSError('read only')):
+            dialog.apply_next.click()
+            error.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+        view.model.return_value.refresh_ids.assert_not_called()
+
+
+if __name__ == '__main__':
+    app = QApplication.instance() or QApplication([])
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ApplyTests))
+    raise SystemExit(not result.wasSuccessful())

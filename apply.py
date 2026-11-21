@@ -19,3 +19,17 @@ def read_current(db, book_id):
         rating=float(mi.rating) / 2 if mi.rating is not None else None,
         languages=list(mi.languages or []), identifiers=dict(mi.get_identifiers()),
         comments=mi.comments)
+
+
+def apply_plan(db, book_id, writes):
+    written = []
+    for write in writes:
+        if write.field == 'series':
+            name, index = write.value
+            db.new_api.set_field('series', {book_id: name})
+            db.new_api.set_field('series_index', {book_id: index})
+            written.extend(('series', 'series_index'))
+        else:
+            db.new_api.set_field(write.field, {book_id: write.value})
+            written.append(write.field)
+    return written

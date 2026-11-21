@@ -3,12 +3,13 @@ from threading import Event, Thread
 from qt.core import QObject, Qt, pyqtSignal
 from calibre.customize.ui import metadata_plugins
 from calibre.ebooks.metadata.sources.update import update_sources
-from calibre.gui2 import info_dialog
+from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name
 
 from .dialog import MetadataMergeDialog
-from .apply import read_current
+from .apply import apply_plan, read_current
+from .applyplan import plan_writes, ValidationError
 from .fetch import fetch_all
 from .model import Identity
 
@@ -45,12 +46,14 @@ class MetadataMergeAction(InterfaceAction):
             info_dialog(self.gui, 'Metadata Merge', 'Select a book to review metadata.', show=True)
             return
         update_sources()
-        current = read_current(self.gui.current_db, ids[0])
+        db = self.gui.current_db
+        current = read_current(db, ids[0])
         sources = [p for p in metadata_plugins(['identify']) if p.is_configured()]
         abort = Event()
         dialog = MetadataMergeDialog(current, parent=self.gui, total_sources=len(sources),
                                      lang_name=calibre_langcode_to_name, abort=abort)
         dialog.book_id = ids[0]
+        dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         signals = FetchSignals(self)
         signals.outcome.connect(dialog.add_outcome)
@@ -71,3 +74,24 @@ class MetadataMergeAction(InterfaceAction):
 
         Thread(target=fetch, daemon=True).start()
         dialog.show()
+
+    def apply_review(self, dialog, db, book_id):
+        if self.gui.current_db is not db:
+            error_dialog(dialog, 'Metadata Merge', 'The library changed. Close and reopen this review.', show=True)
+            return
+        try:
+            writes = plan_writes(dialog.current, {field: selected.value for field, selected in dialog.state.fields.items()})
+        except ValidationError as err:
+            error_dialog(dialog, 'Invalid metadata', str(err), show=True)
+            return
+        try:
+            written = apply_plan(db, book_id, writes)
+        except Exception as err:
+            error_dialog(dialog, 'Could not apply metadata',
+                         'Some fields may already have been written. Review the library before retrying.',
+                         det_msg=str(err), show=True)
+            return
+        if written:
+            view = self.gui.library_view
+            view.model().refresh_ids([book_id], current_row=view.currentIndex().row())
+        dialog.accept()

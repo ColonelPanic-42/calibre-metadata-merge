@@ -1,4 +1,4 @@
-# Development, fetch semantics and M2 grid
+# Development, fetch semantics, comparison and apply
 
 Use Calibre **9.18.0** from `~/opt/calibre`, its versioned source under
 `~/src/calibre-9.18.0/src/calibre`, and **only** an isolated configuration and
@@ -16,10 +16,11 @@ export PATH="$HOME/opt/calibre:$PATH"
 
 # Development dependency only; no runtime third-party dependency is added.
 python3 -m pip install --user pytest
-python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_state.py
+TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_state.py tests/test_applyplan.py
 calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
+TZ=Australia/Brisbane calibre-debug -e tests/test_apply.py
 
 # Network-dependent manual run, no library writes:
 calibre-debug -e tools/fetch_live.py
@@ -55,7 +56,7 @@ tooltip. Click a source cell or press Enter to select; click its header to take
 all. Double-click Result, F2 or Enter starts editing. Missing source cells are
 disabled. Chosen values use palette Highlight/HighlightedText; SAME uses disabled
 Text. Manual Result values are italic and have a tooltip. There are no fixed
-UI colors. Apply/Previous remain disabled; covers are a placeholder.
+UI colors. Previous remains disabled; covers are a placeholder. M3 enables Apply.
 
 The interface action reads the first selected library book and starts `fetch_all`
 on a daemon thread. Source callbacks emit QObject object signals; only queued
@@ -64,6 +65,66 @@ until fetch returns, and then deletes itself. Cancel/window close sets the share
 abort event and prevents later outcomes being added. `update_sources()` is the
 stock nonblocking daemon updater; it is called before fetching, separately from
 M1's cached patch application. No database writes occur in M2.
+
+## M3 single-book apply
+
+`applyplan.plan_writes(current, result_values)` is pure. It accepts M2 field keys
+(omitted keys are unchanged), compares through the same normalization as the
+grid, and returns copied `Write(field, value)` objects. Required title/authors
+are validated before **any** writes. Empty optional values clear their fields.
+Series name/index are one logical write, with index default 1.0; the adapter
+performs consecutive physical `series` then `series_index` calls. A clear resets
+the index to 1.0. `apply_plan` returns the physical field names written and does
+not access the database at all for an empty plan. Tags, identifiers, comments and
+covers are not part of M3's write plan and are preserved.
+
+Ratings follow the verified stock download/database conversion, **int(stars * 2)**,
+not `round`: Calibre's rating adapter truncates to an integer. The selected raw
+value is used (4.9 -> 9, 4.4 -> 8); display/comparison continues to use M2's
+nearest-half-star rule. For example, 4.1 compared with Current 4 is unchanged and
+produces no write. Library zero is Calibre's unrated/empty value. Pubdates are
+passed as selected aware datetimes; same local date/different time is unchanged.
+See PLAN's M3 section for source references and the rating API correction.
+
+Apply is always enabled, including while fetching. An open Result editor is
+committed first. The action validates, writes via `db.new_api.set_field`, refreshes
+the library row **and current book details** using `refresh_ids(..., current_row=...)`,
+then accepts the dialog (which also aborts outstanding fetch work). Empty plans
+just accept without writing or refreshing. Invalid required values show an error
+and keep the review open. A changed library is rejected. I/O errors also keep the
+review open and warn that some fields may already have changed: these individual
+field calls do not provide a multi-field rollback transaction.
+
+Title/author sort values and paths are maintained by Calibre's field writers;
+the plugin does not issue extra sort/path writes. The API's default
+`allow_case_change=True` is retained, matching Calibre: case-only category changes
+can affect other books sharing that publisher/author entry.
+
+`test_applyplan.py` covers each field's changed/unchanged behavior, same-day dates,
+required-value rejection, optional clears, raw rating conversion, series/index
+units and value-copy isolation. `test_apply.py` creates disposable libraries under
+`~/calibre-dev`, reads results back, checks title/author sorts, and spies on
+set_field to prove unchanged fields/empty plans are not written. It also tests
+actual Apply-button validation, row/details refresh, closing, committing open
+edits, changed-library rejection and database errors.
+
+M3 checks: 68 pure tests, 8 apply/library tests, 11 grid/library tests, 9 fetch
+tests and 3 M0 tests passed. Real-GUI evidence uses the isolated profile and
+`~/calibre-dev/library`. The installed QAction opened All Systems Red; a launch
+script invoked the Google header's take-all action and clicked the real Apply
+button. The library row visibly changed from `All Systems Red` to
+`All Systems Red: The Murderbot Diaries`; readback confirmed the new publisher
+`Tor Publishing Group`, published date and `eng` language. Apply closed the review
+and aborted the other unfinished sources. Evidence (not committed):
+
+- `~/calibre-dev/evidence/m3-library-before.png`, `m3-library-after.png`
+- `~/calibre-dev/evidence/m3-row-before.png`, `m3-row-after.png`
+- `~/calibre-dev/evidence/m3-review-selected.png`
+- `~/calibre-dev/evidence/m3-live-gui.log`, `open_m3.py`
+
+No real user library was accessed. Writes to comments/tags/identifiers/covers,
+multiple-book iteration and cover selection remain later milestones. Database
+errors were simulated; no real disk-failure or multi-field rollback was tested.
 
 `tests/test_grid.py` uses a disposable library under `~/calibre-dev`, verifies a
 stored library rating of 8 becomes 4 model stars, verifies series' default 1.0,
