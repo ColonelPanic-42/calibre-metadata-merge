@@ -118,7 +118,7 @@ class GridTests(unittest.TestCase):
         dialog.add_outcome(self.outcomes[5])
         self.assertIn('HTTP 403', dialog.chips.text())
         self.assertIn('Finished 2', dialog.status.text())
-        self.assertFalse(dialog.apply_next.isEnabled())
+        self.assertTrue(dialog.apply_next.isEnabled())
         self.assertFalse(dialog.previous.isEnabled())
         dialog.reject()
         self.assertTrue(dialog.abort.is_set())

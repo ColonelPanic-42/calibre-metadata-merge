@@ -1,12 +1,14 @@
 from threading import Event
 
-from qt.core import QDialog, QDialogButtonBox, QFrame, QLabel, QVBoxLayout, Qt
+from qt.core import QAbstractItemDelegate, QDialog, QDialogButtonBox, QFrame, QLabel, QVBoxLayout, Qt, pyqtSignal
 
 from .grid import MetadataGrid
 from .model import ResultState, SourceResult, Status
 
 
 class MetadataMergeDialog(QDialog):
+    apply_requested = pyqtSignal()
+
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
                  book_number=1, book_count=1, lang_name=lambda code: code, abort=None):
         super().__init__(parent)
@@ -39,13 +41,27 @@ class MetadataMergeDialog(QDialog):
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         self.previous = self.buttons.addButton('Previous', QDialogButtonBox.ButtonRole.ActionRole)
         self.previous.setEnabled(False)
-        self.apply_next = self.buttons.addButton('Apply and next', QDialogButtonBox.ButtonRole.ActionRole)
-        self.apply_next.setEnabled(False)
+        self.apply_next = self.buttons.addButton('Apply', QDialogButtonBox.ButtonRole.ActionRole)
+        self.apply_next.clicked.connect(self.request_apply)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
         self.finished.connect(self._finished)
         self.update_status()
         self.resize(1180, 620)
+
+    def request_apply(self):
+        editor = self.grid.active_editor
+        if editor is not None:
+            if not self.grid.commit_manual(self.grid.currentRow(), editor.text()):
+                return
+            self.grid.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        if self.grid.invalid_edits:
+            row = next(iter(self.grid.invalid_edits))
+            self.grid.show_edit_error(row, self.grid.invalid_edits[row][1])
+            self.grid.setCurrentCell(row, self.grid.columnCount() - 1)
+            self.grid.editItem(self.grid.currentItem())
+            return
+        self.apply_requested.emit()
 
     def _finished(self, result):
         self.closed = True
