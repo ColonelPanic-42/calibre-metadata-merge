@@ -130,7 +130,8 @@ These are from memory. Confirm each before use.
 - Enumerating sources: `calibre.customize.ui.metadata_plugins(['identify'])` and `['cover']` yield enabled sources only. Use `calibre.customize.ui.is_disabled`, not `msprefs`: it checks `config['enabled_plugins']` overrides, `config['disabled_plugins']` and `default_disabled_plugins`. `msprefs` holds download/merge preferences.
 - Bulk download internals worth reading: `calibre/gui2/metadata/bulk_download.py`, `calibre/ebooks/metadata/sources/worker.py`, and `calibre/web/automate/` (browser-based workers, camoufox, which the user's log shows failing with a missing `browserforge` module for Google Images).
 - Reference UI code: `calibre/gui2/metadata/diff.py` (CompareSingle and CompareMany; reference only, they are built for exactly two Metadata objects), `calibre/gui2/metadata/single_download.py`, `calibre/gui2/comments_editor.py`.
-- Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. Selected ids via `gui.library_view.get_selected_ids()`; refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Identifiers are a dict and should be merged, not replaced. Languages are stored as ISO 639-2 codes, not display names.
+- Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. M2 verifies `get_metadata(book_id)` (`db/cache.py:1503`) returns library rating on **0–10**, timezone-aware pubdate and series index defaulting to **1.0** when named (`cache.py:474–507`); `apply.read_current` converts rating to model stars. Selected ids via `gui.library_view.get_selected_ids()` (`gui2/library/views.py:1676`); refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Identifiers are a dict and should be merged, not replaced. Languages are stored as ISO 639-2 codes, not display names; display with `calibre.utils.localization.calibre_langcode_to_name(code)`.
+- GUI fetching: `ebooks.metadata.sources.update.update_sources()` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. It is safe to call before starting the fetch thread without blocking the GUI on the network. M1's `patch_plugins()` applies cached patches, separately from this updater.
 - Logging: `calibre.utils.logging` (thread-safe log and HTML stream) for per-source logs.
 - Threads: Python threads for fetching, results to the GUI by Qt signals only.
 
@@ -138,12 +139,12 @@ These are from memory. Confirm each before use.
 
 | Field | Click behaviour | Notes |
 | --- | --- | --- |
-| Title, publisher | replace | Google titles may carry a subtitle (see fixtures) |
-| Authors | replace | list of names; display joined with ' & ' |
-| Series | replace | name and index are one unit |
+| Title, publisher | replace | NFC and collapsed whitespace comparison; case-sensitive. Google titles may carry a subtitle |
+| Authors | replace | list of names; element-wise NFC/whitespace comparison; display joined with ' & ' |
+| Series | replace | name and index are one unit; NFC/whitespace/casefold name comparison, exact numeric index; absent index with name means 1.0 |
 | Published | replace | compare and show by calendar date in local time (see traps) |
-| Rating | replace | verify scale (see traps) |
-| Languages | replace | sources give 'eng'; Current shows 'English'; normalise before comparing |
+| Rating | replace | model stars 0–5; compare/display rounded to nearest half-star without changing raw value |
+| Languages | replace | both sources and Current contain ISO 639-2 codes; compare code sets, inject names for display only |
 | Tags | replace set, or toggle chips | union merge, case-insensitive de-duplication |
 | Identifiers | add chips | conflicts flagged |
 | Comments | replace, or append | HTML; plain-text preview |
@@ -169,8 +170,8 @@ Covers: Apple Books 1556x2475; Goodreads 1500x2400; Open Library 313x500; Fictio
 
 ## Known traps
 
-- Published dates: the three sources report timestamps with different times of day. Tests should run with `TZ=Australia/Brisbane` (the user's timezone) and expect these to display as calendar dates 2017-05-01 (FictionDB), 2017-05-02 (Goodreads), 2017-05-02 (Google). Verify how Calibre itself converts and displays pubdate before choosing the comparison rule.
-- Rating: downloaded `Metadata.rating` is on a 0–5 scale; the core merge rounds the average when it invokes ISBNMerge.merge (observed Goodreads direct 4.1 versus merged 4). An ISBN-less result that bypasses that merge can retain 4.1; do not round again in the adapter. Library writes expect 0–10: bulk worker and single-book editor multiply by 2. `Metadata` is also used for library values, so do not assume one scale for every instance. Render and compare consistently in half-stars or stars; fetch behavior is tested in M1, write conversion belongs in M3.
+- Published dates: keep aware datetimes in the model; compare/display `datetime.astimezone().date()`, interpreting incoming naive datetimes as UTC. M2 checked parity against `utils.date.as_local_time` (naive defaults to UTC) and `format_date(..., 'yyyy-MM-dd')`; library delegates use `format_date`. Tests set `TZ=Australia/Brisbane` and expect 2017-05-01 (FictionDB), 2017-05-02 (Goodreads), 2017-05-02 (Google). `is_date_undefined` (`utils/date.py:66`) recognizes None and the undefined-date sentinel; the library adapter maps these to None. Manual YYYY-MM-DD input represents an explicitly entered **local calendar date**, stored as an aware local-midnight datetime.
+- Rating: downloaded `Metadata.rating` is on a 0–5 scale; the core merge rounds the average when it invokes ISBNMerge.merge (observed Goodreads direct 4.1 versus merged 4). An ISBN-less result that bypasses that merge can retain 4.1; do not round again in the adapter. Library reads and writes use 0–10: M2's temporary-database test confirms stored rating 8 reads as 8 and becomes 4 model stars; `db/write.py` caps ratings at 10. The grid displays/compares 4.1 as 4 stars while retaining 4.1. Write conversion belongs in M3.
 - Comments: Google's blurb is already run together inside a single paragraph in the HTML it returns, so no preview logic can fix it. The preview must still behave sensibly (collapse whitespace, no crash on odd markup).
 - Comments from FictionDB are truncated at the source; the expand view should show that honestly rather than hide it.
 - Languages: compare codes, not display names.

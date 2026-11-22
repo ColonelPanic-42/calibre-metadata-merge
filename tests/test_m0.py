@@ -6,12 +6,15 @@ import io
 import json
 from pathlib import Path
 import unittest
+import sys
 
 from qt.core import QApplication, QDialog, QDialogButtonBox, QLabel
 from calibre.ebooks.metadata.book.base import Metadata
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from support import module
 
 
 def load(name, path):
@@ -21,7 +24,7 @@ def load(name, path):
     return module
 
 
-dialog = load('merge_dialog', ROOT / 'dialog.py')
+dialog = module('dialog')
 spike = load('merge_spike', ROOT / 'tools' / 'spike_identify.py')
 
 
@@ -42,9 +45,9 @@ class M0Tests(unittest.TestCase):
     def test_dialog_close_button(self):
         widget = dialog.MetadataMergeDialog()
         self.assertEqual(widget.windowTitle(), 'Metadata Merge')
-        self.assertEqual(widget.findChild(QLabel).text(), 'Review metadata from all sources')
+        self.assertIn('Book 1 of 1', widget.findChild(QLabel).text())
         widget.show()
-        widget.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close).click()
+        widget.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel).click()
         self.assertFalse(widget.isVisible())
         self.assertEqual(widget.result(), QDialog.DialogCode.Rejected)
 
