@@ -16,6 +16,7 @@ from calibre.ebooks.metadata.sources.base import create_log
 from calibre.ebooks.metadata.sources.covers import process_result
 from calibre.ebooks.metadata.sources.identify import identify
 from calibre.ebooks.metadata.sources.update import patch_plugins
+from calibre.utils.imghdr import identify as identify_image
 
 from .model import CoverResult, SourceOutcome, SourceResult, decide_status, is_junk
 
@@ -61,7 +62,7 @@ def _kwargs(identity, timeout):
                 identifiers=dict(identity.identifiers), timeout=timeout)
 
 
-def _fetch(identity, sources, abort, progress_cb, timeout, covers):
+def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None):
     if timeout <= 0:
         raise ValueError('timeout must be positive')
     patch_plugins()
@@ -75,11 +76,13 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers):
     def supervise(index, plugin):
         started = time.monotonic()
         source_abort, done = Event(), Event()
+        abandoned, publication_lock = Event(), Lock()
         buf = _LogBuffer()
         log = create_log(buf)
         values = []
         failures = []
-        source_logs = []
+        validation_buf = _LogBuffer()
+        validation_log = create_log(validation_buf)
 
         def work():
             try:
@@ -88,23 +91,32 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers):
                     kwargs = _kwargs(identity, timeout)
                     if plugin.can_get_multiple_covers:
                         kwargs['get_best_cover'] = False
-                    try:
-                        plugin.download_cover(log, queue, source_abort, **kwargs)
-                    except Exception:
-                        raise
-                    else:
-                        source_logs.append(buf.getvalue())
-                    finally:
-                        # Keep covers queued before a later failure
-                        while True:
-                            try:
-                                raw = queue.get_nowait()
-                            except Empty:
-                                break
-                            item = process_result(log, raw)
-                            if item is not None:
-                                source, width, height, fmt, data = item
-                                values.append(CoverResult(source.name, width, height, fmt, bytes(data)))
+                    download_done = Event()
+
+                    def download():
+                        try:
+                            plugin.download_cover(log, queue, source_abort, **kwargs)
+                        except Exception as err:
+                            failures.append(str(err) or type(err).__name__)
+                            log.exception('Source fetch failed')
+                        finally:
+                            download_done.set()
+
+                    Thread(target=download, daemon=True).start()
+                    while not abandoned.is_set() and (not download_done.is_set() or not queue.empty()):
+                        try:
+                            raw = queue.get(timeout=0.02)
+                        except Empty:
+                            continue
+                        item = process_result(validation_log, raw)
+                        with publication_lock:
+                            if item is not None and not abandoned.is_set() and not shared_abort.is_set() and time.monotonic() - started < timeout:
+                                source, _, _, _, data = item
+                                fmt, width, height = identify_image(data)
+                                cover = CoverResult(source.name, width, height, fmt, bytes(data))
+                                values.append(cover)
+                                if cover_cb is not None:
+                                    cover_cb(cover)
                 else:
                     raw = identify(log, source_abort, allowed_plugins=[plugin.name],
                                    **_kwargs(identity, timeout))
@@ -135,17 +147,18 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers):
                     error = 'timed out'
                     break
         if aborted or error:
-            source_abort.set()
+            with publication_lock:
+                abandoned.set()
+                source_abort.set()
             log('Fetch aborted by caller.' if aborted else 'Fetch timed out.')
             completed_values = []
         else:
             completed_values = list(values)
         text = buf.getvalue()
         if error is None and not aborted:
-            # Invalid image tracebacks are validation diagnostics, not source failures.
-            error_text = source_logs[0] if covers and source_logs else text
-            error = _error_from_log(error_text) or (failures[0][:200] if failures else None)
+            error = _error_from_log(text) or (failures[0][:200] if failures else None)
         if covers:
+            text += validation_buf.getvalue()
             text += f'\nValidated {len(completed_values)} cover(s).\n'
         outcome = SourceOutcome(plugin.name, decide_status(len(completed_values), error, aborted),
                                 [] if covers else completed_values, text,
@@ -174,12 +187,15 @@ def fetch_all(identity, sources=None, abort=None, progress_cb=None, timeout=60):
     return _fetch(identity, sources, abort, progress_cb, timeout, covers=False)[0]
 
 
-def fetch_covers(identity, sources=None, abort=None, progress_cb=None, timeout=60):
+def fetch_covers(identity, sources=None, abort=None, progress_cb=None, timeout=60, cover_cb=None):
     """Return validated covers. Callback SourceOutcomes expose per-source logs/status.
 
     Cover callback outcomes have no metadata results; counts are in their logs.
-    Invalid images are skipped. Timeout/abort discards that source's partial data.
+    cover_cb receives each validated CoverResult as it arrives, on a background
+    thread, even before its source finishes. Invalid images are skipped.
+    Timeout/abort discards partial data from the return value; already streamed
+    covers remain valid. No late covers are published after timeout/abort.
     Merge identify identifiers into identity in the caller before calling this.
     """
-    _, payloads = _fetch(identity, sources, abort, progress_cb, timeout, covers=True)
+    _, payloads = _fetch(identity, sources, abort, progress_cb, timeout, covers=True, cover_cb=cover_cb)
     return [cover for source_covers in payloads for cover in source_covers]

@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import math
 
-from .model import FIELDS, FIELD_LABELS, SourceResult, field_value
+from .model import CoverResult, FIELDS, FIELD_LABELS, SourceResult, field_value
 from .textutil import normalized
 
 
@@ -18,7 +18,8 @@ class ValidationError(ValueError):
     pass
 
 
-def plan_writes(current: SourceResult, result_values: dict) -> list[Write]:
+def plan_writes(current: SourceResult, result_values: dict,
+                selected_cover: CoverResult | None = None) -> list[Write]:
     unknown = result_values.keys() - set(FIELDS)
     if unknown:
         raise ValidationError('Unsupported fields: ' + ', '.join(sorted(unknown)))
@@ -43,4 +44,8 @@ def plan_writes(current: SourceResult, result_values: dict) -> list[Write]:
         elif norm is None:
             value = [] if field == 'languages' else None
         writes.append(Write(field, deepcopy(value)))
+    if selected_cover is not None:
+        if not isinstance(selected_cover.data, bytes) or not selected_cover.data:
+            raise ValidationError('The selected cover has no image data.')
+        writes.append(Write('cover', selected_cover.data))
     return writes

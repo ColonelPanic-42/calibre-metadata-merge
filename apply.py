@@ -21,6 +21,10 @@ def read_current(db, book_id):
         comments=mi.comments)
 
 
+def read_cover(db, book_id):
+    return db.new_api.cover(book_id)
+
+
 def apply_plan(db, book_id, writes):
     written = []
     for write in writes:
@@ -29,6 +33,9 @@ def apply_plan(db, book_id, writes):
             db.new_api.set_field('series', {book_id: name})
             db.new_api.set_field('series_index', {book_id: index})
             written.extend(('series', 'series_index'))
+        elif write.field == 'cover':
+            db.new_api.set_cover({book_id: write.value})
+            written.append('cover')
         else:
             db.new_api.set_field(write.field, {book_id: write.value})
             written.append(write.field)

@@ -8,14 +8,17 @@ from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name
 
 from .dialog import MetadataMergeDialog
-from .apply import apply_plan, read_current
+from .apply import apply_plan, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
-from .fetch import fetch_all
-from .model import Identity
+from .fetch import fetch_all, fetch_covers
+from .model import Identity, Status, merge_identifiers_for_covers
 
 
 class FetchSignals(QObject):
     outcome = pyqtSignal(object)
+    cover_started = pyqtSignal(int)
+    cover = pyqtSignal(object)
+    cover_outcome = pyqtSignal(object)
     done = pyqtSignal()
 
 
@@ -49,14 +52,19 @@ class MetadataMergeAction(InterfaceAction):
         db = self.gui.current_db
         current = read_current(db, ids[0])
         sources = [p for p in metadata_plugins(['identify']) if p.is_configured()]
+        cover_sources = [p for p in metadata_plugins(['cover']) if p.is_configured()]
         abort = Event()
         dialog = MetadataMergeDialog(current, parent=self.gui, total_sources=len(sources),
-                                     lang_name=calibre_langcode_to_name, abort=abort)
+                                     lang_name=calibre_langcode_to_name, abort=abort,
+                                     current_cover=read_cover(db, ids[0]))
         dialog.book_id = ids[0]
         dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         signals = FetchSignals(self)
-        signals.outcome.connect(dialog.add_outcome)
+        signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
+        signals.cover_started.connect(dialog.start_covers, Qt.ConnectionType.QueuedConnection)
+        signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
+        signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
         signals.done.connect(signals.deleteLater)
         self.dialogs.add(dialog)
         dialog.finished.connect(lambda: self.dialogs.discard(dialog))
@@ -68,7 +76,15 @@ class MetadataMergeAction(InterfaceAction):
 
         def fetch():
             try:
-                fetch_all(identity, sources=sources, abort=abort, progress_cb=finished)
+                outcomes = fetch_all(identity, sources=sources, abort=abort, progress_cb=finished)
+                if not abort.is_set():
+                    identifiers = merge_identifiers_for_covers(current.identifiers,
+                                                              [o for o in outcomes if o.status == Status.OK])
+                    signals.cover_started.emit(len(cover_sources))
+                    fetch_covers(Identity(current.title, current.authors, identifiers),
+                                 sources=cover_sources, abort=abort,
+                                 progress_cb=lambda o: signals.cover_outcome.emit(o) if not abort.is_set() else None,
+                                 cover_cb=lambda c: signals.cover.emit(c) if not abort.is_set() else None)
             finally:
                 signals.done.emit()
 
@@ -80,7 +96,8 @@ class MetadataMergeAction(InterfaceAction):
             error_dialog(dialog, 'Metadata Merge', 'The library changed. Close and reopen this review.', show=True)
             return
         try:
-            writes = plan_writes(dialog.current, {field: selected.value for field, selected in dialog.state.fields.items()})
+            writes = plan_writes(dialog.current, {field: selected.value for field, selected in dialog.state.fields.items()},
+                                 selected_cover=dialog.state.selected_cover)
         except ValidationError as err:
             error_dialog(dialog, 'Invalid metadata', str(err), show=True)
             return

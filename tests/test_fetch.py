@@ -4,7 +4,7 @@ import importlib
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from threading import Event, Timer, current_thread
+from threading import Event, Thread, Timer, current_thread
 import time
 import types
 import unittest
@@ -16,6 +16,7 @@ from calibre.ebooks.metadata.sources.base import Source
 from calibre.ebooks.metadata.sources.prefs import msprefs
 from calibre.utils.img import Canvas
 from calibre.utils.date import UNDEFINED_DATE
+from calibre.utils.config_base import tweaks
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,7 @@ class FakeSource(Source):
         self.release = Event()
         self.entered = Event()
         self.received_abort = None
+        self.cover_queued = Event()
         self.prefs['ignore_fields'] = ['publisher']
 
     def identify(self, log, result_queue, abort, **kwargs):
@@ -82,8 +84,16 @@ class FakeSource(Source):
             raise ValueError('HTTP Error 403: Forbidden')
         if self.behavior == 'empty':
             return
-        data = b'garbage' if self.behavior == 'invalid' else Canvas(80, 120, '#ff0000').export()
+        if self.behavior == 'late_cover':
+            self.release.wait(5)
+        data = b'garbage' if self.behavior == 'invalid' else Canvas(80, 120, '#ff0000').export(
+            fmt='PNG' if self.behavior == 'png' else 'JPEG')
         result_queue.put((self, data))
+        self.cover_queued.set()
+        if self.behavior == 'stream':
+            self.release.wait(5)
+        if self.behavior == 'cover_self_abort':
+            abort.set()
         if self.behavior == 'partial_error':
             raise ValueError('HTTP Error 500: Internal Server Error')
 
@@ -207,9 +217,10 @@ class FetchTests(unittest.TestCase):
     def test_covers_validation_error_and_logs(self):
         for behavior in ('ok', 'invalid', 'error', 'empty', 'partial_error'):
             self.source(behavior, behavior)
-        progress = []
-        result = fetch.fetch_covers(self.identity, progress_cb=progress.append, timeout=2)
+        progress, streamed = [], []
+        result = fetch.fetch_covers(self.identity, progress_cb=progress.append, cover_cb=streamed.append, timeout=2)
         self.assertEqual(len(result), 2)
+        self.assertEqual({(c.source_name, c.data) for c in result}, {(c.source_name, c.data) for c in streamed})
         self.assertEqual({c.source_name for c in result}, {self.plugins[0].name, self.plugins[4].name})
         self.assertEqual((result[0].width, result[0].height), (80, 120))
         self.assertTrue(result[0].data)
@@ -243,6 +254,75 @@ class FetchTests(unittest.TestCase):
                 outcome = next(o for o in progress if o.source_name == hanging.name)
                 self.assertEqual(outcome.status, 'aborted' if aborting else 'error')
                 self.assertTrue(hanging.received_abort.is_set())
+
+
+    def test_cover_dimensions_and_format_match_processed_bytes(self):
+        self.source('png', 'png')
+        with patch.dict(tweaks, {'maximum_cover_size': (100, 100)}):
+            results = fetch.fetch_covers(self.identity)
+        self.assertEqual(len(results), 1)
+        self.assertEqual((results[0].fmt, results[0].width, results[0].height), ('jpeg', 66, 100))
+        self.assertEqual(fetch.identify_image(results[0].data), ('jpeg', 66, 100))
+
+    def test_covers_stream_before_source_finishes(self):
+        source = self.source('stream', 'stream')
+        streamed, progress, results = [], [], []
+        received = Event()
+
+        def cover_ready(cover):
+            streamed.append((cover, current_thread()))
+            received.set()
+
+        worker = Thread(target=lambda: results.extend(fetch.fetch_covers(
+            self.identity, cover_cb=cover_ready, progress_cb=progress.append, timeout=2)))
+        worker.start()
+        try:
+            self.assertTrue(received.wait(1))
+            self.assertTrue(worker.is_alive())
+            self.assertFalse(progress)
+            self.assertIsNot(streamed[0][1], current_thread())
+        finally:
+            source.release.set()
+            worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(results, [streamed[0][0]])
+        self.assertEqual(progress[0].status, 'ok')
+
+    def test_no_late_cover_callbacks_after_timeout_or_abort(self):
+        for aborting in (False, True):
+            self.plugins = []
+            source = self.source('late', 'late_cover')
+            abort, streamed = Event(), []
+            workers = []
+
+            def track_thread(*args, **kwargs):
+                worker = Thread(*args, **kwargs)
+                workers.append(worker)
+                return worker
+
+            timer = Timer(0.1, abort.set)
+            if aborting:
+                timer.start()
+            with patch.object(fetch, 'Thread', side_effect=track_thread):
+                try:
+                    self.assertEqual(fetch.fetch_covers(self.identity, abort=abort, timeout=0.2,
+                                                        cover_cb=streamed.append), [])
+                finally:
+                    timer.cancel()
+                    source.release.set()
+                self.assertTrue(source.cover_queued.wait(1))
+                for worker in workers:
+                    worker.join(2)
+                    self.assertFalse(worker.is_alive(), worker.name)
+            self.assertFalse(streamed)
+
+    def test_cover_source_abort_is_not_caller_abort(self):
+        self.source('self abort', 'cover_self_abort')
+        abort, streamed = Event(), []
+        results = fetch.fetch_covers(self.identity, abort=abort, cover_cb=streamed.append)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results, streamed)
+        self.assertFalse(abort.is_set())
 
 
 if __name__ == '__main__':
