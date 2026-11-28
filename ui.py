@@ -2,10 +2,10 @@ from threading import Event, Thread
 
 from qt.core import QObject, Qt, pyqtSignal
 from calibre.customize.ui import metadata_plugins
-from calibre.ebooks.metadata.sources.update import update_sources
+from calibre.ebooks.metadata.sources.update import patch_plugins, update_sources
 from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
-from calibre.utils.localization import calibre_langcode_to_name
+from calibre.utils.localization import calibre_langcode_to_name, lang_map
 
 from .dialog import MetadataMergeDialog
 from .apply import apply_plan, read_cover, read_current
@@ -42,22 +42,27 @@ class MetadataMergeAction(InterfaceAction):
                 dialog.showNormal()
             dialog.raise_()
             dialog.activateWindow()
-            if ids and ids[0] != dialog.book_id:
+            # Book ids repeat across libraries, so compare the library too.
+            if self.gui.current_db is not dialog.db or (ids and ids[0] != dialog.book_id):
                 info_dialog(self.gui, 'Metadata Merge', 'Finish or cancel the open review first.', show=True)
             return
         if not ids:
             info_dialog(self.gui, 'Metadata Merge', 'Select a book to review metadata.', show=True)
             return
         update_sources()
+        # Apply cached source updates first: patching replaces plugin instances, so
+        # anything enumerated earlier would be stale.
+        patch_plugins()
         db = self.gui.current_db
         current = read_current(db, ids[0])
         sources = [p for p in metadata_plugins(['identify']) if p.is_configured()]
-        cover_sources = [p for p in metadata_plugins(['cover']) if p.is_configured()]
         abort = Event()
         dialog = MetadataMergeDialog(current, parent=self.gui, total_sources=len(sources),
                                      lang_name=calibre_langcode_to_name, abort=abort,
-                                     current_cover=read_cover(db, ids[0]))
+                                     current_cover=read_cover(db, ids[0]),
+                                     language_ok=lambda code: code in lang_map())
         dialog.book_id = ids[0]
+        dialog.db = db
         dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         signals = FetchSignals(self)
@@ -78,6 +83,9 @@ class MetadataMergeAction(InterfaceAction):
             try:
                 outcomes = fetch_all(identity, sources=sources, abort=abort, progress_cb=finished)
                 if not abort.is_set():
+                    # Enumerate cover sources now (not before the metadata phase) so a
+                    # source patched during that phase is the instance that downloads.
+                    cover_sources = [p for p in metadata_plugins(['cover']) if p.is_configured()]
                     identifiers = merge_identifiers_for_covers(current.identifiers,
                                                               [o for o in outcomes if o.status == Status.OK])
                     signals.cover_started.emit(len(cover_sources))
@@ -104,9 +112,18 @@ class MetadataMergeAction(InterfaceAction):
         try:
             written = apply_plan(db, book_id, writes)
         except Exception as err:
+            # Fields are written one by one, so some may already be saved. The review
+            # compares against its original snapshot, which is now out of date, so a
+            # retry could skip a needed write. Close it; reopening reads fresh values.
             error_dialog(dialog, 'Could not apply metadata',
-                         'Some fields may already have been written. Review the library before retrying.',
+                         'Some fields may already have been written. This review will now close; '
+                         'reopen it to see the current state of the book.',
                          det_msg=str(err), show=True)
+            try:
+                self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit([book_id])
+            except Exception:
+                pass
+            dialog.reject()
             return
         if written:
             self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit([book_id])
