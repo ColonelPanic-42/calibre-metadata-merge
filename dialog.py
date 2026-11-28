@@ -12,7 +12,7 @@ class MetadataMergeDialog(QDialog):
 
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
                  book_number=1, book_count=1, lang_name=lambda code: code, abort=None,
-                 current_cover=None):
+                 current_cover=None, language_ok=None):
         super().__init__(parent)
         self.abort = abort if abort is not None else Event()
         self.current = current or SourceResult('Current', '')
@@ -31,7 +31,7 @@ class MetadataMergeDialog(QDialog):
         self.status = QLabel(self)
         layout.addWidget(self.status)
         layout.addWidget(QLabel('Click a value to select it · Click a column heading to take all · Double-click Result or press F2 to edit', self))
-        self.grid = MetadataGrid(self.state, lang_name, self)
+        self.grid = MetadataGrid(self.state, lang_name, self, language_ok)
         layout.addWidget(self.grid, 1)
         self.covers = CoverStrip(self.state, current_cover, self)
         layout.addWidget(self.covers)
@@ -53,7 +53,7 @@ class MetadataMergeDialog(QDialog):
     def request_apply(self):
         editor = self.grid.active_editor
         if editor is not None:
-            if not self.grid.commit_manual(self.grid.currentRow(), editor.text()):
+            if not self.grid.commit_edit(self.grid.currentRow(), editor.text()):
                 return
             self.grid.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
         if self.grid.invalid_edits:

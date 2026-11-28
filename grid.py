@@ -4,7 +4,7 @@ from qt.core import (
 )
 
 from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, CellKind
-from .textutil import display, edit_text, normalized, parse_manual
+from .textutil import display, edit_text, edit_unchanged, normalized, parse_manual
 
 
 class ResultDelegate(QStyledItemDelegate):
@@ -29,15 +29,15 @@ class ResultDelegate(QStyledItemDelegate):
             super().setEditorData(editor, index)
 
     def setModelData(self, editor, model, index):
-        self.parent().commit_manual(index.row(), editor.text())
+        self.parent().commit_edit(index.row(), editor.text())
 
 
 class MetadataGrid(QTableWidget):
     changed = pyqtSignal()
 
-    def __init__(self, state, lang_name=lambda code: code, parent=None):
+    def __init__(self, state, lang_name=lambda code: code, parent=None, language_ok=None):
         super().__init__(parent)
-        self.state, self.lang_name = state, lang_name
+        self.state, self.lang_name, self.language_ok = state, lang_name, language_ok
         self.active_editor = None
         self.render_pending = False
         self.render_scheduled = False
@@ -132,10 +132,23 @@ class MetadataGrid(QTableWidget):
             self.render()
             self.changed.emit()
 
+    def commit_edit(self, row, text):
+        """Commit editor text unless it is exactly what editing started with.
+
+        Submitting an untouched editor must not turn the selected source value
+        into a manual one (that would drop its selection and re-derive values,
+        e.g. a publication timestamp, from display text). A pending rejected
+        edit is always re-validated so its error is shown again.
+        """
+        field = FIELDS[row]
+        if row not in self.invalid_edits and edit_unchanged(field, text, self.state.value(field, RESULT)):
+            return True
+        return self.commit_manual(row, text)
+
     def commit_manual(self, row, text):
         field = FIELDS[row]
         try:
-            value = parse_manual(field, text)
+            value = parse_manual(field, text, self.language_ok)
         except ValueError as err:
             message = str(err)
             self.invalid_edits[row] = (text, message)
