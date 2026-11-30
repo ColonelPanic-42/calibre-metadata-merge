@@ -38,6 +38,15 @@ class Chip(QPushButton):
         super().mouseReleaseEvent(event)
         self.modifiers = Qt.KeyboardModifier.NoModifier
 
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            event.accept()
+            self.modifiers = event.modifiers()
+            self.click()
+            self.modifiers = Qt.KeyboardModifier.NoModifier
+        else:
+            super().keyPressEvent(event)
+
     def nextCheckState(self):
         if not self.read_only:
             super().nextCheckState()

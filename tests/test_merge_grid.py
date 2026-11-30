@@ -82,6 +82,18 @@ class MergeGridTests(unittest.TestCase):
         self.assertEqual(self.dialog.state.value('title', model.RESULT), self.current.title)
         self.assertIn(EXACT_TAG, self.dialog.state.value('tags', model.RESULT))
 
+    def test_shift_enter_on_focused_comment_appends(self):
+        goodreads = 'source:Goodreads'
+        chip = self.control('comments', goodreads, 'comments:value')
+        chip.setFocus()
+        QApplication.processEvents()
+        self.assertIs(QApplication.focusWidget(), chip)
+        QApplication.sendEvent(chip, QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier))
+        QApplication.processEvents()
+        self.assertEqual(self.dialog.state.value('comments', model.RESULT),
+                         self.current.comments + '\n<p><br></p>\n' + self.outcomes[1].results[0].comments)
+
     def test_chips_and_comments_apply_only_changed_fields_to_library(self):
         google, goodreads, fictiondb = 'source:Google', 'source:Goodreads', 'source:FictionDB'
         tag = self.control('tags', google, 'tag:' + EXACT_TAG)
