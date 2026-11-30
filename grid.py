@@ -23,22 +23,25 @@ class ResultDelegate(QStyledItemDelegate):
         if isinstance(editor, QLineEdit):
             field = FIELDS[index.row()]
             pending = self.parent().invalid_edits.get(index.row())
-            editor.setText(pending[0] if pending else edit_text(field, self.parent().state.value(field, RESULT)))
+            text = pending[0] if pending else edit_text(field, self.parent().state.value(field, RESULT))
+            self.parent().edit_origin = (index.row(), text)
+            editor.setText(text)
             editor.selectAll()
         else:
             super().setEditorData(editor, index)
 
     def setModelData(self, editor, model, index):
-        self.parent().commit_manual(index.row(), editor.text())
+        self.parent().commit_edit(index.row(), editor.text())
 
 
 class MetadataGrid(QTableWidget):
     changed = pyqtSignal()
 
-    def __init__(self, state, lang_name=lambda code: code, parent=None):
+    def __init__(self, state, lang_name=lambda code: code, parent=None, language_ok=None):
         super().__init__(parent)
-        self.state, self.lang_name = state, lang_name
+        self.state, self.lang_name, self.language_ok = state, lang_name, language_ok
         self.active_editor = None
+        self.edit_origin = None
         self.render_pending = False
         self.render_scheduled = False
         self.column_keys = ()
@@ -132,10 +135,23 @@ class MetadataGrid(QTableWidget):
             self.render()
             self.changed.emit()
 
+    def commit_edit(self, row, text):
+        """Commit editor text unless it is exactly what editing started with.
+
+        Submitting an untouched editor must not turn the selected source value
+        into a manual one (that would drop its selection and re-derive values,
+        e.g. a publication timestamp, from display text). A pending rejected
+        edit is always re-validated so its error is shown again.
+        """
+        if row not in self.invalid_edits and self.edit_origin is not None and \
+                self.edit_origin[0] == row and text.strip() == self.edit_origin[1].strip():
+            return True
+        return self.commit_manual(row, text)
+
     def commit_manual(self, row, text):
         field = FIELDS[row]
         try:
-            value = parse_manual(field, text)
+            value = parse_manual(field, text, self.language_ok)
         except ValueError as err:
             message = str(err)
             self.invalid_edits[row] = (text, message)

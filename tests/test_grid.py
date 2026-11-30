@@ -146,9 +146,10 @@ class GridTests(unittest.TestCase):
 
     def test_existing_review_is_activated_without_fetch(self):
         self.dialog.book_id = 7
+        self.dialog.db = db = object()
         library = SimpleNamespace(get_selected_ids=lambda: [7])
         fake = SimpleNamespace(dialogs={self.dialog},
-                               gui=SimpleNamespace(library_view=library, current_view=lambda: library))
+                               gui=SimpleNamespace(library_view=library, current_view=lambda: library, current_db=db))
         with patch.object(self.dialog, 'raise_') as raise_dialog, patch.object(self.dialog, 'activateWindow') as activate, \
                 patch.object(ui, 'read_current') as read, patch.object(ui, 'Thread') as thread, \
                 patch.object(ui, 'update_sources') as update, patch.object(ui, 'info_dialog') as info:

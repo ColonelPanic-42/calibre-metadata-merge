@@ -55,11 +55,20 @@ def display(field, value, lang_name=lambda code: code):
     return clean(value)
 
 
+def number_text(value):
+    """Shortest text that parses back to exactly the same float (4.0 -> '4')."""
+    text = repr(float(value))
+    return text[:-2] if text.endswith('.0') else text
+
+
 def edit_text(field, value):
     if normalized(field, value) is None:
         return ''
     if field == 'rating':
-        return f'{value:g}'
+        return number_text(value)
+    if field == 'series':
+        name, index = value
+        return f'{clean(name)} [{number_text(1.0 if index is None else index)}]'
     if field == 'languages':
         return ', '.join(value)
     if field == 'authors':
@@ -67,7 +76,13 @@ def edit_text(field, value):
     return display(field, value)
 
 
-def parse_manual(field, text):
+def edit_unchanged(field, text, value):
+    """True when editor text is exactly what editing started with."""
+    return text.strip() == edit_text(field, value).strip()
+
+
+def parse_manual(field, text, language_ok=None):
+    """language_ok: optional callable(code) -> bool, injected by the Calibre layer."""
     text = text.strip()
     if not text:
         return [] if field in ('authors', 'languages') else (None, None) if field == 'series' else None
@@ -103,5 +118,8 @@ def parse_manual(field, text):
         codes = [x.strip() for x in text.split(',')]
         if not all(re.fullmatch(r'[a-z]{3}', x) for x in codes):
             raise ValueError('Use comma-separated three-letter language codes')
+        unknown = [x for x in dict.fromkeys(codes) if language_ok is not None and not language_ok(x)]
+        if unknown:
+            raise ValueError('Unknown language code: ' + ', '.join(unknown))
         return list(dict.fromkeys(codes))
     raise KeyError(field)
