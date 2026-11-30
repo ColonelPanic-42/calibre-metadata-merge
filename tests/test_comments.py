@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qt.core import (
-    QApplication, QDialog, QDialogButtonBox, QEvent, QKeyEvent, QLabel, QMouseEvent, QPointF, QTextDocument,
+    QApplication, QDialog, QDialogButtonBox, QEvent, QImage, QKeyEvent, QLabel, QMouseEvent, QPointF, QTextDocument,
     QTimer, QToolButton, QUrl, Qt, QWidget,
 )
 from calibre.db.legacy import LibraryDatabase
@@ -109,6 +109,18 @@ class CommentsTests(unittest.TestCase):
         cell = self.cell(GOODREADS)
         self.assertLessEqual(cell.body.sizeHint().height(), cell.scroll.viewport().height())
 
+    def assert_blocked(self, widget):
+        with TemporaryDirectory() as tmp:
+            local = Path(tmp, 'real.png')
+            image = QImage(7, 5, QImage.Format.Format_RGB32)
+            image.fill(0xff0000)
+            self.assertTrue(image.save(str(local)))
+            for url in (QUrl.fromLocalFile(str(local)), QUrl('file://server/share/x.png'),
+                        QUrl('https://example.invalid/x.png'), QUrl('x.png')):
+                data = widget.document().resource(QTextDocument.ResourceType.ImageResource, url)
+                image = data.toImage() if hasattr(data, 'toImage') else QImage.fromData(data)
+                self.assertEqual((image.width(), image.height()), (1, 1), url.toString())
+
     def test_preview_lines_keep_text_after_emoji(self):
         text = ' '.join(['\U0001F916 robot word'] * 30)
         lines = mergecells.elide_lines(text, self.grid.font(), 120).split('\n')
@@ -142,7 +154,7 @@ class CommentsTests(unittest.TestCase):
         viewer.browser.grab()
         url = 'https://covers.example.invalid/x.jpg'
         self.assertIn(url, viewer.browser.blocked_resources)
-        self.assertIsNone(viewer.browser.document().resource(QTextDocument.ResourceType.ImageResource, QUrl(url)))
+        self.assert_blocked(viewer.browser)
         click(self.control(FICTIONDB, 'comments:expand'))
         truncated = self.grid.comment_viewers[-1]
         self.addCleanup(truncated.close)
@@ -176,8 +188,7 @@ class CommentsTests(unittest.TestCase):
         reopened = editors.CommentsEditorDialog(edited, self.dialog)
         self.addCleanup(reopened.deleteLater)
         self.assertIsInstance(reopened.editor.editor, editors.OfflineEditorWidget)
-        for url in ('file:///etc/hostname', 'file://server/share/x.png', 'https://example.invalid/x.png', 'x.png'):
-            self.assertIsNone(reopened.editor.editor.loadResource(QTextDocument.ResourceType.ImageResource, QUrl(url)))
+        self.assert_blocked(reopened.editor.editor)
         self.assertEqual(reopened.editor.html, edited)
         self.assertIsNone(reopened.changed_value())
         reopened.editor.tab = 'code'

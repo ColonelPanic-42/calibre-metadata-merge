@@ -1,13 +1,24 @@
 """Comments viewer and editor. Adapter module: imports Calibre's GUI."""
 
 from qt.core import (
-    QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
+    QByteArray, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
 )
 from calibre.gui2.comments_editor import Editor, EditorWidget
 from calibre.library.comments import comments_to_html
 
 from .merge import comment_fragment
 from .textutil import has_markup
+
+
+# A transparent 1x1 PNG. Returning None would let QTextDocument fall back to
+# reading local files and network shares itself.
+BLOCKED_IMAGE = bytes.fromhex(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
+    '0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082')
+
+
+def blocked_resource():
+    return QByteArray(BLOCKED_IMAGE)
 
 
 class OfflineBrowser(QTextBrowser):
@@ -21,7 +32,7 @@ class OfflineBrowser(QTextBrowser):
 
     def loadResource(self, kind, url):
         self.blocked_resources.append(url.toString())
-        return None
+        return blocked_resource()
 
 
 class CommentsViewer(QDialog):
@@ -52,10 +63,10 @@ class CommentsViewer(QDialog):
 
 class OfflineEditorWidget(EditorWidget):
     """Calibre's editor widget without resource loading: fetched comments may name
-    remote, network-share or arbitrary local paths. Image tags are kept, only not drawn."""
+    remote, network-share or arbitrary local paths. Image tags are kept, drawn blank."""
 
     def loadResource(self, kind, name):
-        return None
+        return blocked_resource()
 
 
 class OfflineEditor(Editor):
