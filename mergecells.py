@@ -65,16 +65,22 @@ class ChipInput(QLineEdit):
             super().keyPressEvent(event)
 
 
+def utf16_slice(units, start, length):
+    """Slice UTF-16-LE bytes by Qt's UTF-16 code-unit offsets."""
+    return units[2 * start:2 * (start + length)].decode('utf-16-le', 'ignore')
+
+
 def elide_lines(text, font, width, max_lines=PREVIEW_LINES):
     """Wrap text to width and keep at most max_lines, ending clipped text with an ellipsis."""
     metrics = QFontMetrics(font)
     lines, clipped = [], False
     for paragraph in text.split('\n'):
         layout = QTextLayout(paragraph, font)
+        units = paragraph.encode('utf-16-le')
         layout.beginLayout()
         while (line := layout.createLine()).isValid():
             line.setLineWidth(width)
-            lines.append(paragraph[line.textStart():line.textStart() + line.textLength()].rstrip())
+            lines.append(utf16_slice(units, line.textStart(), line.textLength()).rstrip())
             if len(lines) > max_lines:
                 break
         layout.endLayout()
