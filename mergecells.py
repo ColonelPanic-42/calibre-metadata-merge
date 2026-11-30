@@ -173,12 +173,16 @@ class MergeCell(QScrollArea):
         layout = QVBoxLayout(dialog)
         original = self.grid.state.value('comments', RESULT) or ''
         editor = QPlainTextEdit(original, dialog)
+        document = editor.document()
+        edit_origin = document.toRawText()
         layout.addWidget(editor)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         dialog.resize(620, 310)
-        if dialog.exec() == QDialog.DialogCode.Accepted and editor.toPlainText() != original:
-            self.change(self.grid.state.set_manual, 'comments', editor.toPlainText())
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            text = document.toRawText()
+            if text != edit_origin:
+                self.change(self.grid.state.set_manual, 'comments', text.replace('\u2029', '\n'))
         dialog.deleteLater()

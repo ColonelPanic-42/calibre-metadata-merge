@@ -142,6 +142,23 @@ class MergeGridTests(unittest.TestCase):
         click(control)
         self.assertEqual(self.dialog.state.value('comments', model.RESULT), '<p>First</p>\n<p>Second</p>')
 
+    def test_accepting_untouched_comments_preserves_nonbreaking_spaces(self):
+        goodreads = 'source:Goodreads'
+        original = '<p>In a corporate-dominated\u00a0spacefaring future...</p>'
+        self.outcomes[1].results[0].comments = original
+        self.dialog.state.select('comments', goodreads)
+        self.grid.render()
+
+        def accept():
+            editor_dialog = QApplication.activeModalWidget()
+            editor_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+        control = self.control('comments', model.RESULT, 'comments:value')
+        QTimer.singleShot(0, accept)
+        click(control)
+        self.assertEqual(self.dialog.state.value('comments', model.RESULT), original)
+        self.assertEqual(self.dialog.state.fields['comments'].selected_column, goodreads)
+
 
 if __name__ == '__main__':
     app = QApplication.instance() or QApplication([])
