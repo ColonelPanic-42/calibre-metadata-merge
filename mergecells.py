@@ -41,6 +41,8 @@ class Chip(QPushButton):
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
             event.accept()
+            if event.isAutoRepeat():
+                return
             self.modifiers = event.modifiers()
             self.click()
             self.modifiers = Qt.KeyboardModifier.NoModifier

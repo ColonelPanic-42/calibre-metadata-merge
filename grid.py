@@ -214,6 +214,9 @@ class MetadataGrid(QTableWidget):
             super().keyPressEvent(event)
             return
         if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            if event.isAutoRepeat():
+                event.accept()
+                return
             focus = QApplication.focusWidget()
             if isinstance(focus, QAbstractButton) and self.isAncestorOf(focus):
                 event.accept()

@@ -94,6 +94,20 @@ class MergeGridTests(unittest.TestCase):
         self.assertEqual(self.dialog.state.value('comments', model.RESULT),
                          self.current.comments + '\n<p><br></p>\n' + self.outcomes[1].results[0].comments)
 
+    def test_auto_repeated_shift_enter_does_not_append_comments(self):
+        goodreads = 'source:Goodreads'
+        chip = self.control('comments', goodreads, 'comments:value')
+        self.grid.setCurrentCell(model.FIELDS.index('comments'), self.grid.column_keys.index(goodreads) + 1)
+        for target in (chip, self.grid):
+            with self.subTest(target=type(target).__name__):
+                target.setFocus()
+                QApplication.processEvents()
+                self.assertIs(QApplication.focusWidget(), target)
+                QApplication.sendEvent(target, QKeyEvent(
+                    QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier, '', True))
+                QApplication.processEvents()
+                self.assertEqual(self.dialog.state.value('comments', model.RESULT), self.current.comments)
+
     def test_chips_and_comments_apply_only_changed_fields_to_library(self):
         google, goodreads, fictiondb = 'source:Google', 'source:Goodreads', 'source:FictionDB'
         tag = self.control('tags', google, 'tag:' + EXACT_TAG)
