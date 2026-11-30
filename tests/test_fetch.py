@@ -66,6 +66,9 @@ class FakeSource(Source):
         mi.set_identifiers({'openlibrary': 'OL26500848M'})
         if self.behavior == 'isbn':
             mi.set_identifiers({'isbn': '0-7653-9753-6'})
+        if self.behavior == 'cached_isbn':
+            mi.set_identifiers({'isbn': '9780765397539'})
+            self.cache_isbn_to_identifier(self.identify_identifiers['isbn'], mi.isbn)
         mi.publisher = 'Ignored publisher'
         mi.rating = 4.1
         mi.pubdate = datetime(2017, 5, 2, 7, tzinfo=timezone.utc)
@@ -80,6 +83,8 @@ class FakeSource(Source):
         self.received_abort = abort
         self.cover_identifiers = kwargs['identifiers']
         self.entered.set()
+        if self.behavior == 'cached_isbn' and self.cached_isbn_to_identifier(self.cover_identifiers['isbn']) is None:
+            return
         if self.behavior == 'hang':
             self.release.wait(5)
             return
@@ -192,6 +197,20 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(identifiers, original)
         self.assertEqual(len(fetch.fetch_covers(model.Identity(
             self.identity.title, self.identity.authors, identifiers), timeout=2)), 1)
+        self.assertEqual(plugin.cover_identifiers, original)
+
+    def test_cover_cache_hit_when_current_and_source_isbns_use_different_formats(self):
+        original = {'isbn': '0765397536'}
+        self.identity.identifiers = dict(original)
+        plugin = self.source('ISBN cache', 'cached_isbn')
+        outcomes = fetch.fetch_all(self.identity, timeout=2)
+        self.assertEqual(plugin.identify_identifiers, original)
+        self.assertEqual(outcomes[0].results[0].identifiers, {'isbn': '9780765397539'})
+        self.assertEqual(plugin.cached_isbn_to_identifier(original['isbn']), '9780765397539')
+        self.assertIsNone(plugin.cached_isbn_to_identifier('9780765397539'))
+        identifiers = model.merge_identifiers_for_covers(self.identity.identifiers, outcomes)
+        cover_identity = model.Identity(self.identity.title, self.identity.authors, identifiers)
+        self.assertEqual(len(fetch.fetch_covers(cover_identity, timeout=2)), 1)
         self.assertEqual(plugin.cover_identifiers, original)
 
     def test_shared_abort_does_not_block_success(self):
