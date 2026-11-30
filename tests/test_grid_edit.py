@@ -86,6 +86,16 @@ class EditorCommitTests(unittest.TestCase):
         self.assertEqual(dialog.state.fields['pubdate'].value, before)
         self.assertFalse(dialog.state.fields['pubdate'].manual)
 
+    def test_untouched_editor_does_not_undo_take_all_made_while_open(self):
+        dialog = self.make()
+        grid = dialog.grid
+        editor = self.open_editor(dialog, 'publisher')
+        grid.take_column(GOOGLE_COLUMN)
+        google = dialog.state.value('publisher', grid.column_keys[GOOGLE_COLUMN - 1])
+        key(editor, Qt.Key.Key_Return)
+        self.assertEqual(dialog.state.value('publisher', model.RESULT), google)
+        self.assertFalse(dialog.state.fields['publisher'].manual)
+
     def test_changed_text_still_becomes_manual(self):
         dialog = self.make()
         self.edit(dialog, 'publisher', 'Manual press')

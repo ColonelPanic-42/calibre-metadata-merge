@@ -4,7 +4,7 @@ from qt.core import (
 )
 
 from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, CellKind
-from .textutil import display, edit_text, edit_unchanged, normalized, parse_manual
+from .textutil import display, edit_text, normalized, parse_manual
 
 
 class ResultDelegate(QStyledItemDelegate):
@@ -23,7 +23,9 @@ class ResultDelegate(QStyledItemDelegate):
         if isinstance(editor, QLineEdit):
             field = FIELDS[index.row()]
             pending = self.parent().invalid_edits.get(index.row())
-            editor.setText(pending[0] if pending else edit_text(field, self.parent().state.value(field, RESULT)))
+            text = pending[0] if pending else edit_text(field, self.parent().state.value(field, RESULT))
+            self.parent().edit_origin = (index.row(), text)
+            editor.setText(text)
             editor.selectAll()
         else:
             super().setEditorData(editor, index)
@@ -39,6 +41,7 @@ class MetadataGrid(QTableWidget):
         super().__init__(parent)
         self.state, self.lang_name, self.language_ok = state, lang_name, language_ok
         self.active_editor = None
+        self.edit_origin = None
         self.render_pending = False
         self.render_scheduled = False
         self.column_keys = ()
@@ -140,8 +143,8 @@ class MetadataGrid(QTableWidget):
         e.g. a publication timestamp, from display text). A pending rejected
         edit is always re-validated so its error is shown again.
         """
-        field = FIELDS[row]
-        if row not in self.invalid_edits and edit_unchanged(field, text, self.state.value(field, RESULT)):
+        if row not in self.invalid_edits and self.edit_origin is not None and \
+                self.edit_origin[0] == row and text.strip() == self.edit_origin[1].strip():
             return True
         return self.commit_manual(row, text)
 
