@@ -1,8 +1,6 @@
 """Pure rules for merging tags, identifiers and comments."""
 
-from html import escape
-from html.parser import HTMLParser
-import re
+from .textutil import comment_fragment
 
 
 def unique_tags(tags):
@@ -66,24 +64,3 @@ def append_comments(current, incoming):
     if not current or not current.strip():
         return incoming
     return f'{comment_fragment(current)}\n<p><br></p>\n{comment_fragment(incoming)}'
-
-
-def comment_fragment(text):
-    if re.search(r'</?[a-zA-Z][^>]*>', text):
-        return text
-    return '<p>' + '<br>'.join(escape(line) for line in text.splitlines()) + '</p>'
-
-
-class CommentLabel(HTMLParser):
-    def __init__(self, text):
-        super().__init__()
-        self.parts = []
-        self.feed(comment_fragment(text))
-        self.close()
-
-    def handle_data(self, text):
-        self.parts.append(text)
-
-
-def comment_label(text):
-    return ' '.join(' '.join(CommentLabel(text or '').parts).split())

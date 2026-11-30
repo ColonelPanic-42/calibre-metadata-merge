@@ -1,14 +1,17 @@
 from html import escape
 
 from qt.core import (
-    QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizePolicy, QStyle, QToolButton, QToolTip, QVBoxLayout,
-    QWidget, Qt, pyqtSignal,
+    QDialog, QFont, QFontMetrics, QFrame, QHBoxLayout, QIcon, QLabel, QLineEdit, QPushButton,
+    QScrollArea, QSizePolicy, QStyle, QTextLayout, QToolButton, QToolTip, QVBoxLayout, QWidget,
+    Qt, pyqtSignal,
 )
 
-from .merge import comment_label
-from .model import RESULT
-from .textutil import parse_manual
+from .editors import CommentsEditorDialog, CommentsViewer
+from .model import CURRENT, RESULT
+from .textutil import comment_preview, has_markup, parse_manual
+
+PREVIEW_LINES = 3
+PREVIEW_MARGIN = 4
 
 
 def plain_tooltip(text):
@@ -60,6 +63,51 @@ class ChipInput(QLineEdit):
                 self.submitted.emit()
         else:
             super().keyPressEvent(event)
+
+
+def elide_lines(text, font, width, max_lines=PREVIEW_LINES):
+    """Wrap text to width and keep at most max_lines, ending clipped text with an ellipsis."""
+    metrics = QFontMetrics(font)
+    lines, clipped = [], False
+    for paragraph in text.split('\n'):
+        layout = QTextLayout(paragraph, font)
+        layout.beginLayout()
+        while (line := layout.createLine()).isValid():
+            line.setLineWidth(width)
+            lines.append(paragraph[line.textStart():line.textStart() + line.textLength()].rstrip())
+            if len(lines) > max_lines:
+                break
+        layout.endLayout()
+        if len(lines) > max_lines:
+            clipped = True
+            break
+    if clipped:
+        lines = lines[:max_lines]
+        lines[-1] = metrics.elidedText(lines[-1] + '\u2026\u2026', Qt.TextElideMode.ElideRight, width)
+    return '\n'.join(lines)
+
+
+def preview_height(font):
+    return PREVIEW_LINES * QFontMetrics(font).lineSpacing() + 2 * PREVIEW_MARGIN
+
+
+class PreviewChip(Chip):
+    """A chip showing a multi-line plain-text preview clamped to PREVIEW_LINES."""
+
+    def __init__(self, label, name, parent):
+        super().__init__(label, name, parent)
+        self.text_label = QLabel(self)
+        self.text_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.text_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, PREVIEW_MARGIN, 6, PREVIEW_MARGIN)
+        layout.addWidget(self.text_label)
+        self.setFixedHeight(preview_height(self.font()))
+
+    def resizeEvent(self, event):
+        QPushButton.resizeEvent(self, event)
+        self.text_label.setText(elide_lines(self.label, self.font(), max(1, self.width() - 12)))
 
 
 class CellBody(QWidget):
@@ -199,48 +247,82 @@ class MergeCell(QWidget):
         if self.column != RESULT and not (value or '').strip():
             self.add_empty_label()
             return
-        label = comment_label(value)
+        preview = comment_preview(value)
         row = QHBoxLayout()
-        chip = Chip(label or ('Edit comments…' if self.column == RESULT else 'Comments'),
-                    'comments:value', self.body)
+        row.setSpacing(2)
+        chip = PreviewChip(preview or ('Edit comments…' if self.column == RESULT else 'Comments'),
+                           'comments:value', self.body)
         if self.column == RESULT:
-            chip.setToolTip(f'<qt>Click to edit Result comments<br>{escape(label)}</qt>')
+            chip.setToolTip(f'<qt>Click to edit Result comments<br>{escape(preview)}</qt>')
             chip.clicked.connect(self.edit_comments)
         else:
-            chip.setToolTip(f'<qt>Click to replace; Shift-click to append<br>{escape(label)}</qt>')
+            chip.setToolTip(f'<qt>Click to replace; Shift-click to append<br>{escape(preview)}</qt>')
             chip.setCheckable(True)
             chip.setChecked(self.grid.state.fields['comments'].selected_column == self.column)
             chip.clicked.connect(lambda: self.grid.select_merge_cell(
                 'comments', self.column, bool(chip.modifiers & Qt.KeyboardModifier.ShiftModifier)))
             self.body.background_clicked.connect(
                 lambda append: self.grid.select_merge_cell('comments', self.column, append))
-            append = QToolButton(self.body)
+        row.addWidget(chip, 1)
+        side = QVBoxLayout()
+        side.setSpacing(1)
+        size = (preview_height(self.font()) - 2) // 3
+        if (value or '').strip():
+            expand = self.tool_button('comments:expand', 'Show full comments', size)
+            expand.setIcon(QIcon.ic('view.png'))
+            expand.clicked.connect(self.view_comments)
+            side.addWidget(expand)
+        if self.column != RESULT:
+            append = self.tool_button('comments:append', 'Append with a paragraph break', size)
             append.setText('+')
-            append.setObjectName('comments:append')
-            append.setToolTip('Append with a paragraph break')
             append.setAccessibleName('Append comments')
             append.clicked.connect(lambda: self.grid.select_merge_cell('comments', self.column, True))
-        row.addWidget(chip, 1)
-        if self.column != RESULT:
-            row.addWidget(append)
+            side.addWidget(append)
+        if has_markup(value):
+            badge = QLabel('HTML', self.body)
+            badge.setObjectName('comments:badge')
+            badge.setToolTip('Contains HTML markup; the preview shows plain text')
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            font = QFont(badge.font())
+            font.setPointSizeF(max(6.0, font.pointSizeF() * 0.7))
+            badge.setFont(font)
+            badge.setFixedSize(size, size)
+            badge.setStyleSheet('QLabel { border: 1px solid palette(mid); border-radius: 3px; }')
+            side.addWidget(badge)
+        side.addStretch(1)
+        row.addLayout(side)
         self.layout_body.addLayout(row)
 
+    def tool_button(self, name, tip, size):
+        button = QToolButton(self.body)
+        button.setObjectName(name)
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        button.setAutoRaise(True)
+        button.setFixedSize(size, size)
+        return button
+
+    def column_label(self):
+        return next(c.label for c in self.grid.state.columns if c.key == self.column)
+
+    def view_comments(self):
+        name = 'Result' if self.column == RESULT else 'Current' if self.column == CURRENT else self.column_label()
+        viewer = CommentsViewer(f'{name} comments', self.grid.state.value('comments', self.column) or '',
+                                self.grid.window())
+        self.grid.comment_viewers.append(viewer)
+        viewer.destroyed.connect(lambda: self.grid.comment_viewers.remove(viewer)
+                                 if viewer in self.grid.comment_viewers else None)
+        viewer.show()
+        return viewer
+
     def edit_comments(self):
-        dialog = QDialog(self.grid)
-        dialog.setWindowTitle('Edit Result comments (plain text or HTML)')
-        layout = QVBoxLayout(dialog)
-        original = self.grid.state.value('comments', RESULT) or ''
-        editor = QPlainTextEdit(original, dialog)
-        document = editor.document()
-        edit_origin = document.toRawText()
-        layout.addWidget(editor)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        dialog.resize(620, 310)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            text = document.toRawText()
-            if text != edit_origin:
-                self.change(self.grid.state.set_manual, 'comments', text.replace('\u2029', '\n'))
-        dialog.deleteLater()
+        dialog = CommentsEditorDialog(self.grid.state.value('comments', RESULT) or '', self.grid)
+        self.grid.comments_editor = dialog
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                value = dialog.changed_value()
+                if value is not None:
+                    self.change(self.grid.state.set_manual, 'comments', value)
+        finally:
+            self.grid.comments_editor = None
+            dialog.deleteLater()

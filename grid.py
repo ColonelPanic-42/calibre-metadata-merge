@@ -3,7 +3,7 @@ from qt.core import (
     QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTimer, QToolTip, QWidget, Qt, pyqtSignal,
 )
 
-from .mergecells import MergeCell
+from .mergecells import MergeCell, preview_height
 from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, MERGE_FIELDS, CellKind
 from .textutil import display, edit_text, normalized, parse_manual
 
@@ -47,6 +47,8 @@ class MetadataGrid(QTableWidget):
         self.render_scheduled = False
         self.column_keys = ()
         self.invalid_edits = {}
+        self.comment_viewers = []
+        self.comments_editor = None
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.setItemDelegate(ResultDelegate(self))
@@ -125,7 +127,7 @@ class MetadataGrid(QTableWidget):
             self.setColumnWidth(col, 210)
         self.horizontalHeader().setStretchLastSection(True)
         self.resizeRowsToContents()
-        for field, height in zip(MERGE_FIELDS, (155, 140, 42)):
+        for field, height in zip(MERGE_FIELDS, (155, 140, preview_height(self.font()) + 9)):
             self.setRowHeight(FIELDS.index(field), height)
         if focused[0] >= 0 and focused[1] < self.columnCount():
             self.setCurrentCell(focused[0], self.column_keys.index(focused_key) + 1 if focused_key else focused[1])

@@ -16,7 +16,7 @@ export PATH="$HOME/opt/calibre:$PATH"
 
 # Development dependency only; no runtime third-party dependency is added.
 python3 -m pip install --user pytest
-TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py
+TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py
 calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
@@ -24,6 +24,7 @@ TZ=Australia/Brisbane calibre-debug -e tests/test_grid_edit.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_apply.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_covers.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_merge_grid.py
+TZ=Australia/Brisbane calibre-debug -e tests/test_comments.py
 
 # Network-dependent manual run, no library writes:
 calibre-debug -e tools/fetch_live.py
