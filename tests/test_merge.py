@@ -85,6 +85,7 @@ def test_only_changed_merge_fields_are_planned_and_can_clear():
         tags=[*reversed(current.tags), 'SCIENCE FICTION'],
         identifiers=dict(reversed(list(current.identifiers.items()))),
         comments='  ' + current.comments)) == []
+    assert planner.plan_writes(current, {'tags': [tag.upper() for tag in current.tags]}) == []
     tags = [EXACT_TAG, EXACT_TAG.lower()]
     assert planner.plan_writes(current, dict(tags=tags)) == [planner.Write('tags', [EXACT_TAG])]
     assert planner.plan_writes(current, dict(tags=[], identifiers={}, comments=' ')) == [
