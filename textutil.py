@@ -5,6 +5,8 @@ import math
 import re
 import unicodedata
 
+from .merge import unique_tags
+
 
 def clean(value):
     return ' '.join(unicodedata.normalize('NFC', value or '').split())
@@ -35,6 +37,12 @@ def normalized(field, value):
         return math.floor(float(value) * 2 + 0.5) / 2 if value is not None else None
     if field == 'languages':
         return tuple(sorted(set(value or []))) or None
+    if field == 'tags':
+        return frozenset(unique_tags(value or [])) or None
+    if field == 'identifiers':
+        return value or None
+    if field == 'comments':
+        return (value or '').strip() or None
     raise KeyError(field)
 
 

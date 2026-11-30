@@ -1,0 +1,136 @@
+"""Run using calibre-debug -e with an isolated config and offscreen Qt."""
+
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QMouseEvent, QPlainTextEdit, QPoint, QPointF, QTimer, Qt, QWidget
+from calibre.db.legacy import LibraryDatabase
+from calibre.ebooks.metadata.book.base import Metadata
+
+from support import model, module
+
+
+adapter = module('apply')
+dialog_module = module('dialog')
+fixtures = module('tests.fixtures')
+ui = module('ui')
+
+EXACT_TAG = 'Androids; Robots & Artificial Intelligences'
+
+
+def click(widget, point=None, modifiers=Qt.KeyboardModifier.NoModifier):
+    if point is None:
+        point = widget.rect().center()
+    button = Qt.MouseButton.LeftButton
+    for event, buttons in ((QEvent.Type.MouseButtonPress, button),
+                           (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+        QApplication.sendEvent(widget, QMouseEvent(
+            event, QPointF(point), QPointF(widget.mapToGlobal(point)), button, buttons, modifiers))
+    QApplication.processEvents()
+
+
+class MergeGridTests(unittest.TestCase):
+    def setUp(self):
+        current, self.outcomes = fixtures.fixtures()
+        self.outcomes[1].results[0].identifiers['goodreads'] = 'alternate'
+        library = TemporaryDirectory(prefix='m5-test-library-')
+        self.addCleanup(library.cleanup)
+        self.db = LibraryDatabase(library.name)
+        self.addCleanup(self.db.close)
+        mi = Metadata(current.title, current.authors)
+        mi.tags, mi.comments = current.tags, current.comments
+        mi.set_identifiers(current.identifiers)
+        self.book_id = self.db.new_api.create_book_entry(mi)
+        self.current = adapter.read_current(self.db, self.book_id)
+        self.dialog = dialog_module.MetadataMergeDialog(self.current, self.outcomes)
+        self.addCleanup(self.dialog.close)
+        self.dialog.show()
+        QApplication.processEvents()
+        self.grid = self.dialog.grid
+
+    def cell(self, field, key):
+        row = model.FIELDS.index(field)
+        column = self.grid.column_keys.index(key) + 1
+        self.grid.scrollToItem(self.grid.item(row, column))
+        QApplication.processEvents()
+        return self.grid.cellWidget(row, column)
+
+    def control(self, field, key, name):
+        cell = self.cell(field, key)
+        control = cell.findChild(QWidget, name)
+        self.assertIsNotNone(control)
+        cell.ensureWidgetVisible(control, 0, 0)
+        QApplication.processEvents()
+        return control
+
+    def test_chips_and_comments_apply_only_changed_fields_to_library(self):
+        google, goodreads, fictiondb = 'source:Google', 'source:Goodreads', 'source:FictionDB'
+        tag = self.control('tags', google, 'tag:' + EXACT_TAG)
+        self.assertFalse(tag.isChecked())
+        click(tag)
+        self.assertTrue(self.control('tags', google, 'tag:' + EXACT_TAG).isChecked())
+        click(self.control('tags', google, 'tag:Science Fiction'))
+        click(self.control('tags', goodreads, 'tag:Fantasy'))
+        self.assertEqual(self.dialog.state.value('tags', model.RESULT), ['Speculative Fiction', EXACT_TAG, 'Fantasy'])
+
+        conflict = self.control('identifiers', goodreads, 'identifier:goodreads')
+        self.assertFalse(conflict.icon().isNull())
+        self.assertIn('33387769', conflict.toolTip())
+        click(conflict)
+        self.assertTrue(self.control('identifiers', model.RESULT, 'identifier:goodreads').isChecked())
+        click(self.control('identifiers', model.RESULT, 'remove:amazon'))
+
+        click(self.control('comments', fictiondb, 'comments:value'))
+        click(self.control('comments', goodreads, 'comments:value'), modifiers=Qt.KeyboardModifier.ShiftModifier)
+        click(self.control('comments', google, 'comments:append'))
+        comments = self.dialog.state.value('comments', model.RESULT)
+        self.assertEqual(comments, '<p>As a...</p>\n<p><br></p>\n' + self.outcomes[1].results[0].comments
+                         + '\n<p><br></p>\n' + self.outcomes[2].results[0].comments)
+        refresh = Mock()
+        action = SimpleNamespace(gui=SimpleNamespace(current_db=self.db, iactions={
+            'Edit Metadata': SimpleNamespace(refresh_books_after_metadata_edit=refresh)}))
+        self.dialog.apply_requested.connect(lambda:
+            ui.MetadataMergeAction.apply_review(action, self.dialog, self.db, self.book_id))
+        with patch.object(self.db.new_api, 'set_field', wraps=self.db.new_api.set_field) as setter:
+            click(self.dialog.apply_next)
+        self.assertEqual([call.args[0] for call in setter.call_args_list], ['tags', 'identifiers', 'comments'])
+        self.assertEqual(self.dialog.result(), QDialog.DialogCode.Accepted)
+        refresh.assert_called_once_with([self.book_id])
+        stored = adapter.read_current(self.db, self.book_id)
+        self.assertEqual(set(stored.tags), {'Speculative Fiction', EXACT_TAG, 'Fantasy'})
+        self.assertEqual(stored.identifiers, {k: 'alternate' if k == 'goodreads' else v
+                                              for k, v in self.current.identifiers.items() if k != 'amazon'})
+        self.assertEqual(stored.comments, comments)
+
+    def test_tag_background_header_and_manual_comments(self):
+        google, fictiondb = 'source:Google', 'source:FictionDB'
+        click(self.cell('tags', google).widget(), QPoint(1, 1))
+        self.assertEqual(self.dialog.state.value('tags', model.RESULT), self.dialog.state.value('tags', google))
+        header = self.grid.horizontalHeader()
+        col = self.grid.column_keys.index(fictiondb) + 1
+        click(header.viewport(), QPoint(header.sectionViewportPosition(col) + 12, 8))
+        self.assertEqual(self.dialog.state.value('tags', model.RESULT), self.dialog.state.value('tags', fictiondb))
+        self.assertEqual(self.dialog.state.value('comments', model.RESULT), 'As a...')
+        self.assertIn('fictiondb', self.dialog.state.value('identifiers', model.RESULT))
+
+        def finish_edit():
+            editor_dialog = QApplication.activeModalWidget()
+            editor_dialog.findChild(QPlainTextEdit).setPlainText('<p>First</p>\n<p>Second</p>')
+            editor_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+        control = self.control('comments', model.RESULT, 'comments:value')
+        QTimer.singleShot(0, finish_edit)
+        click(control)
+        self.assertEqual(self.dialog.state.value('comments', model.RESULT), '<p>First</p>\n<p>Second</p>')
+
+
+if __name__ == '__main__':
+    app = QApplication.instance() or QApplication([])
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(MergeGridTests))
+    raise SystemExit(not result.wasSuccessful())

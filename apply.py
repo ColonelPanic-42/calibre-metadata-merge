@@ -36,6 +36,9 @@ def apply_plan(db, book_id, writes):
         elif write.field == 'cover':
             db.new_api.set_cover({book_id: write.value})
             written.append('cover')
+        elif write.field == 'tags':
+            db.new_api.set_field('tags', {book_id: write.value}, allow_case_change=False)
+            written.append('tags')
         else:
             db.new_api.set_field(write.field, {book_id: write.value})
             written.append(write.field)

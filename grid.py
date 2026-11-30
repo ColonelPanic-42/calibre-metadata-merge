@@ -1,9 +1,10 @@
 from qt.core import (
-    QAbstractItemView, QHeaderView, QLineEdit, QPalette, QSignalBlocker,
-    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTimer, QToolTip, Qt, pyqtSignal,
+    QAbstractItemView, QApplication, QHeaderView, QLineEdit, QPalette, QSignalBlocker,
+    QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTimer, QToolTip, QWidget, Qt, pyqtSignal,
 )
 
-from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, CellKind
+from .mergecells import MergeCell
+from .model import CURRENT, RESULT, FIELDS, FIELD_LABELS, MERGE_FIELDS, CellKind
 from .textutil import display, edit_text, normalized, parse_manual
 
 
@@ -63,6 +64,16 @@ class MetadataGrid(QTableWidget):
         self.render_pending = False
         focused = (self.currentRow(), self.currentColumn())
         focused_key = self.column_keys[focused[1] - 1] if 0 < focused[1] <= len(self.column_keys) else None
+        widget_focus = QApplication.focusWidget()
+        merge_positions = {}
+        for field in MERGE_FIELDS:
+            row = FIELDS.index(field)
+            for col, key in enumerate(self.column_keys, 1):
+                cell = self.cellWidget(row, col)
+                if cell is not None:
+                    name = widget_focus.objectName() if widget_focus and cell.isAncestorOf(widget_focus) else ''
+                    merge_positions[field, key] = (cell.verticalScrollBar().value(), name)
+                    self.removeCellWidget(row, col)
         self.column_keys = tuple(column.key for column in self.state.columns)
         blocker = QSignalBlocker(self)
         self.setRowCount(len(FIELDS))
@@ -72,12 +83,19 @@ class MetadataGrid(QTableWidget):
         for column, descriptor in enumerate(self.state.columns, 1):
             if descriptor.key != RESULT:
                 self.horizontalHeaderItem(column).setToolTip(
-                    'Reset all fields to Current' if descriptor.key == CURRENT else 'Take all from this source (available fields only)')
+                    ('Take Current values' if descriptor.key == CURRENT else 'Take all from this source') +
+                    ' · Replace tags and comments, merge identifiers')
         for row, field in enumerate(FIELDS):
             label = QTableWidgetItem(FIELD_LABELS[field])
             label.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.setItem(row, 0, label)
             for col, descriptor in enumerate(self.state.columns, 1):
+                if field in MERGE_FIELDS:
+                    item = QTableWidgetItem()
+                    item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    self.setItem(row, col, item)
+                    self.setCellWidget(row, col, MergeCell(self, field, descriptor.key))
+                    continue
                 value = self.state.value(field, descriptor.key)
                 cell = self.state.cell_state(field, descriptor.key)
                 item = QTableWidgetItem(display(field, value, self.lang_name))
@@ -106,8 +124,16 @@ class MetadataGrid(QTableWidget):
             self.setColumnWidth(col, 210)
         self.horizontalHeader().setStretchLastSection(True)
         self.resizeRowsToContents()
+        for field, height in zip(MERGE_FIELDS, (134, 113, 42)):
+            self.setRowHeight(FIELDS.index(field), height)
         if focused[0] >= 0 and focused[1] < self.columnCount():
             self.setCurrentCell(focused[0], self.column_keys.index(focused_key) + 1 if focused_key else focused[1])
+        for (field, key), (offset, name) in merge_positions.items():
+            if key in self.column_keys:
+                cell = self.cellWidget(FIELDS.index(field), self.column_keys.index(key) + 1)
+                cell.verticalScrollBar().setValue(offset)
+                if name and (control := cell.findChild(QWidget, name)) is not None:
+                    control.setFocus()
         del blocker
 
     def schedule_render(self):
@@ -120,16 +146,30 @@ class MetadataGrid(QTableWidget):
         self.render()
 
     def select_cell(self, row, column):
-        if 0 < column <= len(self.column_keys) and self.state.select(FIELDS[row], self.column_keys[column - 1]):
+        if not 0 < column <= len(self.column_keys):
+            return
+        field, key = FIELDS[row], self.column_keys[column - 1]
+        if field in MERGE_FIELDS:
+            if field != 'identifiers' and key != RESULT:
+                self.select_merge_cell(field, key)
+        elif self.state.select(field, key):
             self.invalid_edits.pop(row, None)
             self.render()
             self.changed.emit()
+
+    def select_merge_cell(self, field, key, append=False):
+        if field == 'comments' and append:
+            self.state.append_comments(key)
+        elif not self.state.select(field, key):
+            return
+        self.schedule_render()
+        self.changed.emit()
 
     def take_column(self, column):
         if 0 < column <= len(self.column_keys) and self.column_keys[column - 1] != RESULT:
             key = self.column_keys[column - 1]
             for row, field in enumerate(FIELDS):
-                if key == CURRENT or normalized(field, self.state.value(field, key)) is not None:
+                if field not in MERGE_FIELDS and (key == CURRENT or normalized(field, self.state.value(field, key)) is not None):
                     self.invalid_edits.pop(row, None)
             self.state.take_all(key)
             self.render()
@@ -176,7 +216,14 @@ class MetadataGrid(QTableWidget):
         if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
             row, column = self.currentRow(), self.currentColumn()
             if row >= 0 and column > 0:
-                if self.column_keys[column - 1] == RESULT:
+                field, key = FIELDS[row], self.column_keys[column - 1]
+                if field == 'comments' and key == RESULT:
+                    self.cellWidget(row, column).edit_comments()
+                elif field == 'comments':
+                    self.select_merge_cell(field, key, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+                elif field == 'identifiers' or (field == 'tags' and key == RESULT):
+                    self.focusNextChild()
+                elif key == RESULT:
                     self.editItem(self.item(row, column))
                 else:
                     self.select_cell(row, column)

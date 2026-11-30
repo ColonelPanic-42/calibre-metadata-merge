@@ -11,11 +11,13 @@ ui.py           InterfaceAction: action_spec, genesis, launch dialog
 config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
 fetch.py        adapter: per-source fetch in threads, per-source logs, covers
 model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
+merge.py        pure: tag, identifier and comments merge operations
 textutil.py     pure: html to text, previews, value normalisation
 applyplan.py    pure: diff Current vs Result into a list of field writes
 apply.py        adapter: execute a plan via db.new_api
 dialog.py       main dialog
 grid.py         grid widget, cells, chips
+mergecells.py   merge-row controls
 coverstrip.py   horizontal single-selection cover previews
 editors.py      comments editor panel
 logview.py      per-source log dialog
@@ -93,6 +95,9 @@ Acceptance: selecting and applying a cover works; unselected means the cover is 
 - Identifiers: key:value chips. Result starts as Current's identifiers. Clicking a chip adds that identifier. Same key with a different value is flagged as a conflict and selecting one replaces the other. Never drop an existing identifier unless the user removes its chip.
 - Comments: click replaces Result; shift-click (or a '+' button) appends with a paragraph break. Result stays hand-editable (see M6).
 - These three rows must look and feel different from single-value rows (chips), so the click model is clear.
+- Take all replaces tags and comments (including empty values) but adds identifiers to Result. The Current header does not remove extra identifier keys; use a Result chip's × to remove its key. The M5 comments editor accepts plain text or raw HTML; rich editing is M6.
+- Verified library writes use `set_field(name, {book_id: value})` (`db/cache.py:2186`). Pass tags as a list, so the semicolon in the Google tag is not a separator. Calibre's tag writer normalizes whitespace and replaces commas (`db/write.py:94–106`); with `allow_case_change=False`, it also reuses spelling of existing library-wide tags rather than renaming them for other books. The grid and planner preserve the supplied tag text.
+- Pass the **full Result identifier dict**: Calibre's identifier writer replaces the stored mapping and removes absent keys (`db/write.py:545–569`). The non-dropping merge happens in Result, not inside `set_field`. The comments adapter preserves HTML and interior whitespace, strips outer whitespace, and clears empty values to None (`db/write.py:36–44,180–182`). No unchanged merge fields are written.
 
 Acceptance: pure-code tests for each merge rule; GUI smoke test for chip toggling.
 
@@ -138,7 +143,7 @@ These are from memory. Confirm each before use.
 - Enumerating sources: `calibre.customize.ui.metadata_plugins(['identify'])` and `['cover']` yield enabled sources only. Use `calibre.customize.ui.is_disabled`, not `msprefs`: it checks `config['enabled_plugins']` overrides, `config['disabled_plugins']` and `default_disabled_plugins`. `msprefs` holds download/merge preferences.
 - Bulk download internals worth reading: `calibre/gui2/metadata/bulk_download.py`, `calibre/ebooks/metadata/sources/worker.py`, and `calibre/web/automate/` (browser-based workers, camoufox, which the user's log shows failing with a missing `browserforge` module for Google Images).
 - Reference UI code: `calibre/gui2/metadata/diff.py` (CompareSingle and CompareMany; reference only, they are built for exactly two Metadata objects), `calibre/gui2/metadata/single_download.py`, `calibre/gui2/comments_editor.py`.
-- Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. M2 verifies `get_metadata(book_id)` (`db/cache.py:1503`) returns library rating on **0–10**, timezone-aware pubdate and series index defaulting to **1.0** when named (`cache.py:474–507`); `apply.read_current` converts rating to model stars. Selected ids via `gui.library_view.get_selected_ids()` (`gui2/library/views.py:1676`); refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Identifiers are a dict and should be merged, not replaced. Languages are stored as ISO 639-2 codes, not display names; display with `calibre.utils.localization.calibre_langcode_to_name(code)`.
+- Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. M2 verifies `get_metadata(book_id)` (`db/cache.py:1503`) returns library rating on **0–10**, timezone-aware pubdate and series index defaulting to **1.0** when named (`cache.py:474–507`); `apply.read_current` converts rating to model stars. Selected ids via `gui.library_view.get_selected_ids()` (`gui2/library/views.py:1676`); refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Merge identifiers in Result before writing; the database replaces the dict with what is passed (see M5). Languages are stored as ISO 639-2 codes, not display names; display with `calibre.utils.localization.calibre_langcode_to_name(code)`.
 - GUI fetching: `ebooks.metadata.sources.update.update_sources()` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. It is safe to call before starting the fetch thread without blocking the GUI on the network. M1's `patch_plugins()` applies cached patches, separately from this updater.
 - Logging: `calibre.utils.logging` (thread-safe log and HTML stream) for per-source logs.
 - Threads: Python threads for fetching, results to the GUI by Qt signals only.

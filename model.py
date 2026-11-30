@@ -5,6 +5,8 @@ from datetime import datetime
 from enum import Enum
 from copy import deepcopy
 
+from .merge import append_comments, identifier_alternatives, merge_identifiers, toggle_tag, unique_tags, without_identifier
+
 
 class Status(str, Enum):
     RUNNING = 'running'
@@ -83,8 +85,10 @@ def merge_identifiers_for_covers(current: dict[str, str],
     return merged
 
 
-FIELDS = ('title', 'authors', 'series', 'publisher', 'pubdate', 'rating', 'languages')
-FIELD_LABELS = dict(zip(FIELDS, ('Title', 'Authors', 'Series', 'Publisher', 'Published', 'Rating', 'Languages')))
+MERGE_FIELDS = ('tags', 'identifiers', 'comments')
+FIELDS = ('title', 'authors', 'series', 'publisher', 'pubdate', 'rating', 'languages', *MERGE_FIELDS)
+FIELD_LABELS = dict(zip(FIELDS, ('Title', 'Authors', 'Series', 'Publisher', 'Published', 'Rating', 'Languages',
+                                 'Tags', 'Identifiers', 'Comments')))
 CURRENT = 'current'
 RESULT = 'result'
 
@@ -123,7 +127,7 @@ class ResultState:
     def __init__(self, current, outcomes=()):
         self.current = current
         self.columns = [Column(CURRENT, 'Current', current), Column(RESULT, 'Result')]
-        self.fields = {f: FieldValue(deepcopy(field_value(current, f))) for f in FIELDS}
+        self.fields = {f: FieldValue(deepcopy(self.value(f, CURRENT))) for f in FIELDS}
         self.selected_cover: CoverResult | None = None
         for outcome in outcomes:
             self.add_outcome(outcome)
@@ -145,24 +149,55 @@ class ResultState:
         if column == RESULT:
             return self.fields[field].value
         result = next(c.result for c in self.columns if c.key == column)
-        return field_value(result, field)
+        value = field_value(result, field)
+        return unique_tags(value) if field == 'tags' else value
 
     def select(self, field, column):
         from .textutil import normalized
 
-        if column == RESULT or normalized(field, self.value(field, column)) is None:
+        if column == RESULT:
             return False
-        self.fields[field] = FieldValue(deepcopy(self.value(field, column)), column)
+        value = self.value(field, column)
+        if field == 'identifiers':
+            if not value:
+                return False
+            value = merge_identifiers(self.value(field, RESULT), value)
+        elif field != 'tags' and normalized(field, value) is None:
+            return False
+        self.fields[field] = FieldValue(deepcopy(value), column)
         return True
 
     def take_all(self, column):
-        if column == CURRENT:
-            self.fields = {f: FieldValue(deepcopy(field_value(self.current, f))) for f in FIELDS}
-        elif column != RESULT:
-            for field in FIELDS:
+        if column == RESULT:
+            return
+        for field in FIELDS:
+            if field != 'identifiers' and (column == CURRENT or field in ('tags', 'comments')):
+                self.fields[field] = FieldValue(deepcopy(self.value(field, column)), column)
+            else:
                 self.select(field, column)
 
+    def toggle_tag(self, tag):
+        self.fields['tags'] = FieldValue(toggle_tag(self.value('tags', RESULT), tag), None)
+
+    def add_identifier(self, key, value):
+        selected = self.value('identifiers', RESULT)
+        self.fields['identifiers'] = FieldValue(merge_identifiers(selected, {key: value}), None)
+
+    def remove_identifier(self, key):
+        self.fields['identifiers'] = FieldValue(without_identifier(self.value('identifiers', RESULT), key), None)
+
+    def identifier_alternatives(self, key, value):
+        return identifier_alternatives(key, value, (self.value('identifiers', c.key) for c in self.columns))
+
+    def append_comments(self, column):
+        current = self.value('comments', RESULT)
+        merged = append_comments(current, self.value('comments', column))
+        if merged != current:
+            self.fields['comments'] = FieldValue(merged, None)
+
     def set_manual(self, field, value):
+        if field == 'tags':
+            value = unique_tags(value)
         self.fields[field] = FieldValue(deepcopy(value), None, True)
 
     def select_cover(self, cover: CoverResult | None):
