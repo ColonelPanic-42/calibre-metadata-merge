@@ -215,6 +215,25 @@ class FailureTests(unittest.TestCase):
         self.assertIn('1 new cover(s)', viewer.note.text())
         self.assertIn('Finished covers: 1 of 1 sources · 1 covers', dialog.status.text())
 
+    def test_cover_retry_merges_identifiers_in_source_order(self):
+        self.current.identifiers = {}
+        dialog = self.dialog()
+        dialog.source_order = ('First', 'Second')
+        for name, isbn in (('Second', '2222222222'), ('First', '1111111111')):
+            result = model.SourceResult(name, 'All Systems Red', ['Martha Wells'], identifiers={'isbn': isbn})
+            dialog.add_outcome(model.SourceOutcome(name, model.Status.OK, [result]))
+        dialog.add_cover_outcome(model.SourceOutcome('Covers', model.Status.ERROR, error='HTTP 403'))
+        seen = []
+
+        def fake_fetch_source(identity, name, covers=False, progress_cb=None, **kwargs):
+            seen.append((identity.identifiers, name, covers))
+            progress_cb(model.SourceOutcome(name, model.Status.EMPTY))
+
+        with patch.object(ui, 'fetch_source', fake_fetch_source):
+            dialog.request_retry('cover', 'Covers')
+            wait_until(lambda: not dialog.retrying)
+        self.assertEqual(seen, [({'isbn': '1111111111'}, 'Covers', True)])
+
     def test_busy_source_refuses_retry_until_abandoned_work_stops(self):
         plugin = self.source('Hung', 'hang')
         outcomes = fetch.fetch_all(self.identity, timeout=0.3)

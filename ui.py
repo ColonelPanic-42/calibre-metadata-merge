@@ -38,8 +38,11 @@ def start_retry(owner, dialog, kind, name, timeout=60):
     current, abort = dialog.current, dialog.abort
     identifiers = current.identifiers
     if covers:
-        identifiers = merge_identifiers_for_covers(
-            identifiers, [o for o in dialog.outcomes.values() if o.status == Status.OK])
+        # Same precedence as the original cover phase: source order, not completion order.
+        order = {n: i for i, n in enumerate(dialog.source_order)}
+        ok = sorted((o for o in dialog.outcomes.values() if o.status == Status.OK),
+                    key=lambda o: order.get(o.source_name, len(order)))
+        identifiers = merge_identifiers_for_covers(identifiers, ok)
     identity = Identity(current.title, current.authors, identifiers)
     signals = FetchSignals(owner)
     if covers:
@@ -106,6 +109,7 @@ class MetadataMergeAction(InterfaceAction):
                                      current_cover=read_cover(db, ids[0]),
                                      language_ok=lambda code: code in lang_map())
         dialog.book_id = ids[0]
+        dialog.source_order = tuple(p.name for p in sources)
         dialog.db = db
         dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
         dialog.retry_requested.connect(lambda kind, name: start_retry(self, dialog, kind, name))

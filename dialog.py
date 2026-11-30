@@ -30,6 +30,7 @@ class MetadataMergeDialog(QDialog):
         self.retrying = set()
         self.retry_covers = Counter()
         self.log_dialogs = {}
+        self.source_order = ()  # source names in fetch order, for merge precedence
         self.setWindowTitle('Metadata Merge')
         layout = QVBoxLayout(self)
         self.heading = QLabel(f'{self.current.title} — {" & ".join(self.current.authors)}\nBook {book_number} of {book_count}', self)
