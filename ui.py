@@ -83,8 +83,9 @@ class MetadataMergeAction(InterfaceAction):
             try:
                 outcomes = fetch_all(identity, sources=sources, abort=abort, progress_cb=finished)
                 if not abort.is_set():
-                    # Enumerate cover sources now (not before the metadata phase) so a
-                    # source patched during that phase is the instance that downloads.
+                    # Patch and enumerate now (not before the metadata phase) so a source
+                    # update cached during that phase is the instance that downloads.
+                    patch_plugins()
                     cover_sources = [p for p in metadata_plugins(['cover']) if p.is_configured()]
                     identifiers = merge_identifiers_for_covers(current.identifiers,
                                                               [o for o in outcomes if o.status == Status.OK])
