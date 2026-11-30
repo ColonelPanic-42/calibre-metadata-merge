@@ -175,7 +175,11 @@ class FailureTests(unittest.TestCase):
         self.assertEqual(dialog.outcomes['Flaky'].status, model.Status.OK)
         self.assertIn('the Flaky column was added', viewer.note.text())
         self.assertNotIn('Traceback', viewer.browser.toPlainText())
-        self.assertTrue(viewer.retry.isEnabled())
+        self.assertFalse(viewer.retry.isEnabled())
+        dialog.request_retry('metadata', 'Flaky')
+        QApplication.processEvents()
+        self.assertEqual(plugin.calls, 2)
+        self.assertFalse(dialog.retrying)
         dialog.state.select('publisher', 'source:Flaky')
         self.assertEqual(dialog.state.value('publisher', model.RESULT), 'Retried publisher')
 
@@ -213,6 +217,9 @@ class FailureTests(unittest.TestCase):
         self.assertEqual(dialog.covers.count(), 2)
         self.assertIsNone(dialog.chips.button_for('cover', 'Flaky covers'))
         self.assertIn('1 new cover(s)', viewer.note.text())
+        self.assertFalse(viewer.retry.isEnabled())
+        dialog.request_retry('cover', 'Flaky covers')
+        self.assertEqual((plugin.calls, dialog.covers.count()), (2, 2))
         self.assertIn('Finished covers: 1 of 1 sources · 1 covers', dialog.status.text())
 
     def test_cover_retry_merges_identifiers_in_source_order(self):

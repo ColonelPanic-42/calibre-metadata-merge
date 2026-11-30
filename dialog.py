@@ -121,15 +121,25 @@ class MetadataMergeDialog(QDialog):
             viewer = SourceLogDialog(kind, outcome, self)
             viewer.retry_requested.connect(lambda: self.request_retry(kind, name))
             viewer.finished.connect(lambda: self.log_dialogs.pop((kind, name), None))
-            viewer.set_retrying((kind, name) in self.retrying)
+            viewer.set_retrying((kind, name) in self.retrying, self.can_retry(kind, name))
             self.log_dialogs[(kind, name)] = viewer
         viewer.show()
         viewer.raise_()
         viewer.activateWindow()
         return viewer
 
+    def can_retry(self, kind, name):
+        # Once a source has data, re-running it would replace a column the user may
+        # have picked values from (or duplicate its covers), so retry is for failures only.
+        outcome = self.outcomes_for(kind).get(name)
+        if outcome is None:
+            return False
+        if kind == 'cover':
+            return outcome.status != Status.OK
+        return not any(c.key == 'source:' + name for c in self.state.columns)
+
     def request_retry(self, kind, name):
-        if not self.closed and (kind, name) not in self.retrying:
+        if not self.closed and (kind, name) not in self.retrying and self.can_retry(kind, name):
             self.retry_requested.emit(kind, name)
 
     def retry_started(self, kind, name):
@@ -160,9 +170,9 @@ class MetadataMergeDialog(QDialog):
                 self.retry_covers.pop(outcome.source_name, None)
             return
         viewer.set_outcome(outcome)
+        viewer.set_retrying(False, self.can_retry(kind, outcome.source_name))
         if not retried:
             return
-        viewer.set_retrying(False)
         status = Status(outcome.status)
         if kind == 'cover':
             count = self.retry_covers.pop(outcome.source_name, 0)

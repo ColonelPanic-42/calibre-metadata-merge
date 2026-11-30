@@ -188,8 +188,9 @@ class SourceLogDialog(QDialog):
         self.header.setText(' · '.join(parts))
         self.browser.setHtml(log_html(outcome.log))
 
-    def set_retrying(self, retrying):
-        self.retry.setEnabled(not retrying)
+    def set_retrying(self, retrying, allowed=True):
+        self.retry.setEnabled(allowed and not retrying)
+        self.retry.setToolTip('' if allowed else 'This source already returned data.')
         if retrying:
             self.set_note(f'Retrying {self.outcome.source_name}…')
 
