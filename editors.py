@@ -3,7 +3,7 @@
 from qt.core import (
     QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
 )
-from calibre.gui2.comments_editor import Editor
+from calibre.gui2.comments_editor import Editor, EditorWidget
 from calibre.library.comments import comments_to_html
 
 from .merge import comment_fragment
@@ -50,6 +50,18 @@ class CommentsViewer(QDialog):
         self.resize(620, 440)
 
 
+class OfflineEditorWidget(EditorWidget):
+    """Calibre's editor widget without resource loading: fetched comments may name
+    remote, network-share or arbitrary local paths. Image tags are kept, only not drawn."""
+
+    def loadResource(self, kind, name):
+        return None
+
+
+class OfflineEditor(Editor):
+    editor_class = OfflineEditorWidget
+
+
 class CommentsEditorDialog(QDialog):
     """Calibre's own comments editor (as in the Edit metadata dialog) for Result.
 
@@ -61,7 +73,7 @@ class CommentsEditorDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('Edit Result comments')
         layout = QVBoxLayout(self)
-        self.editor = Editor(self)
+        self.editor = OfflineEditor(self)
         # Same conversion as gui2/metadata/basic_widgets.py CommentsEdit.current_val.
         self.editor.html = comments_to_html(text) if text and text.strip() else ''
         self.origin = self.editor.html

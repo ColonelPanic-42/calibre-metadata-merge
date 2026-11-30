@@ -109,6 +109,14 @@ class CommentsTests(unittest.TestCase):
         cell = self.cell(GOODREADS)
         self.assertLessEqual(cell.body.sizeHint().height(), cell.scroll.viewport().height())
 
+    def test_preview_lines_keep_text_after_emoji(self):
+        text = ' '.join(['\U0001F916 robot word'] * 30)
+        lines = mergecells.elide_lines(text, self.grid.font(), 120).split('\n')
+        self.assertEqual(len(lines), mergecells.PREVIEW_LINES)
+        joined = ' '.join(line.rstrip('…') for line in lines)
+        self.assertTrue(text.startswith(joined), (joined, text[:len(joined)]))
+        self.assertTrue(all(line.strip() for line in lines))
+
     def test_click_shift_click_and_plus_still_merge(self):
         click(self.control(FICTIONDB, 'comments:value'))
         self.assertEqual(self.state.value('comments', model.RESULT), 'As a...')
@@ -167,6 +175,9 @@ class CommentsTests(unittest.TestCase):
 
         reopened = editors.CommentsEditorDialog(edited, self.dialog)
         self.addCleanup(reopened.deleteLater)
+        self.assertIsInstance(reopened.editor.editor, editors.OfflineEditorWidget)
+        for url in ('file:///etc/hostname', 'file://server/share/x.png', 'https://example.invalid/x.png', 'x.png'):
+            self.assertIsNone(reopened.editor.editor.loadResource(QTextDocument.ResourceType.ImageResource, QUrl(url)))
         self.assertEqual(reopened.editor.html, edited)
         self.assertIsNone(reopened.changed_value())
         reopened.editor.tab = 'code'
