@@ -217,7 +217,7 @@ class ApplyTests(unittest.TestCase):
                 self.assertFalse(grid.invalid_edits)
                 self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
-    def test_changed_library_or_write_error_keeps_review_open(self):
+    def test_changed_library_keeps_review_open_and_write_error_closes_it(self):
         dialog, view, action = self.review()
         dialog.state.set_manual('publisher', 'New publisher')
         action.gui.current_db = object()
@@ -229,9 +229,9 @@ class ApplyTests(unittest.TestCase):
         with patch.object(ui, 'error_dialog') as error, patch.object(self.db.new_api, 'set_field', side_effect=OSError('read only')):
             dialog.apply_next.click()
             error.assert_called_once()
-        self.assertTrue(dialog.isVisible())
-        view.model.return_value.refresh_ids.assert_not_called()
-        action.gui.tags_view.recount_after_metadata_edit.assert_not_called()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+        action.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit.assert_called_once_with([self.book_id])
 
 
 if __name__ == '__main__':
