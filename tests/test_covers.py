@@ -157,7 +157,7 @@ class CoversTests(unittest.TestCase):
             phase_complete.set()
             return [self.cover]
 
-        plugin = SimpleNamespace(is_configured=lambda: True)
+        plugin = SimpleNamespace(name='Stub', is_configured=lambda: True)
         with patch.object(ui, 'read_current', return_value=self.current), \
                 patch.object(ui, 'read_cover', return_value=None), \
                 patch.object(ui, 'update_sources'), \
