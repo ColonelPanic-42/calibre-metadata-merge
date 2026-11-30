@@ -4,6 +4,7 @@ from datetime import timezone
 
 from calibre.utils.date import is_date_undefined
 
+from .merge import normalize_identifiers
 from .model import SourceResult
 
 
@@ -41,10 +42,11 @@ def apply_plan(db, book_id, writes, *, initial_identifiers=None):
             written.append('tags')
         elif write.field == 'identifiers' and initial_identifiers is not None:
             live = db.new_api.field_for('identifiers', book_id)
+            initial = normalize_identifiers(initial_identifiers)
             removed = initial_identifiers.keys() - write.value.keys()
             merged = {key: value for key, value in live.items() if key not in removed}
             merged.update((key, value) for key, value in write.value.items()
-                          if initial_identifiers.get(key) != value)
+                          if initial.get(key) != value)
             if merged != live:
                 db.new_api.set_field('identifiers', {book_id: merged})
                 written.append('identifiers')

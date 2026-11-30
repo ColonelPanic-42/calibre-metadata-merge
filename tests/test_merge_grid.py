@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QKeyEvent, QMouseEvent, QPlainTextEdit, QPoint, QPointF, QTimer, Qt, QWidget
+from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QKeyEvent, QMouseEvent, QPlainTextEdit, QPoint, QPointF, QTimer, QToolTip, Qt, QWidget
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 
@@ -38,6 +38,7 @@ def click(widget, point=None, modifiers=Qt.KeyboardModifier.NoModifier):
 class MergeGridTests(unittest.TestCase):
     def setUp(self):
         current, self.outcomes = fixtures.fixtures()
+        self.outcomes[0].results[0].identifiers['isbn'] = '0-7653-9753-6'
         self.outcomes[1].results[0].identifiers['goodreads'] = 'alternate'
         library = TemporaryDirectory(prefix='m5-test-library-')
         self.addCleanup(library.cleanup)
@@ -65,7 +66,8 @@ class MergeGridTests(unittest.TestCase):
         cell = self.cell(field, key)
         control = cell.findChild(QWidget, name)
         self.assertIsNotNone(control)
-        cell.ensureWidgetVisible(control, 0, 0)
+        if cell.body.isAncestorOf(control):
+            cell.scroll.ensureWidgetVisible(control, 0, 0)
         QApplication.processEvents()
         return control
 
@@ -123,7 +125,7 @@ class MergeGridTests(unittest.TestCase):
         self.assertIn('33387769', conflict.toolTip())
         click(conflict)
         self.assertTrue(self.control('identifiers', model.RESULT, 'identifier:goodreads').isChecked())
-        click(self.control('identifiers', model.RESULT, 'remove:amazon'))
+        click(self.control('identifiers', model.RESULT, 'identifier:amazon'))
 
         click(self.control('comments', fictiondb, 'comments:value'))
         click(self.control('comments', goodreads, 'comments:value'), modifiers=Qt.KeyboardModifier.ShiftModifier)
@@ -149,7 +151,7 @@ class MergeGridTests(unittest.TestCase):
 
     def test_tag_background_header_and_manual_comments(self):
         google, fictiondb = 'source:Google', 'source:FictionDB'
-        click(self.cell('tags', google).widget(), QPoint(1, 1))
+        click(self.cell('tags', google).body, QPoint(1, 1))
         self.assertEqual(self.dialog.state.value('tags', model.RESULT), self.dialog.state.value('tags', google))
         header = self.grid.horizontalHeader()
         col = self.grid.column_keys.index(fictiondb) + 1
@@ -184,6 +186,55 @@ class MergeGridTests(unittest.TestCase):
         click(control)
         self.assertEqual(self.dialog.state.value('comments', model.RESULT), original)
         self.assertEqual(self.dialog.state.fields['comments'].selected_column, goodreads)
+
+    def submit(self, field, text, repeat=False):
+        editor = self.control(field, model.RESULT, 'add:' + field)
+        self.assertTrue(editor.isVisible())
+        editor.setText(text)
+        editor.setFocus()
+        QApplication.sendEvent(editor, QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, '', repeat))
+        QApplication.processEvents()
+        return self.control(field, model.RESULT, 'add:' + field)
+
+    def test_manual_tag_entry_selects_source_chip_and_removes_from_result(self):
+        goodreads = 'source:Goodreads'
+        self.grid.setCurrentCell(model.FIELDS.index('title'), self.grid.column_keys.index('source:Google') + 1)
+        requested = Mock()
+        self.dialog.apply_requested.connect(requested)
+        self.assertFalse(self.control('tags', goodreads, 'tag:Fantasy').isChecked())
+        self.assertEqual(self.submit('tags', 'fantasy, New Tag, SCIENCE FICTION').text(), '')
+        self.assertTrue(self.control('tags', goodreads, 'tag:Fantasy').isChecked())
+        self.assertEqual(self.submit('tags', 'FANTASY').text(), '')
+        self.assertEqual(self.dialog.state.value('tags', model.RESULT), [*self.current.tags, 'fantasy', 'New Tag'])
+        self.assertEqual(self.submit('tags', 'ignored', repeat=True).text(), 'ignored')
+        self.grid.render()
+        self.assertEqual(self.control('tags', model.RESULT, 'add:tags').text(), 'ignored')
+        click(self.control('tags', model.RESULT, 'tag:fantasy'))
+        self.assertFalse(self.control('tags', goodreads, 'tag:Fantasy').isChecked())
+        self.assertEqual(self.dialog.state.value('title', model.RESULT), self.current.title)
+        requested.assert_not_called()
+
+    def test_manual_identifiers_select_matching_chips_and_flag_conflicts(self):
+        fictiondb = 'source:FictionDB'
+        isbn = self.control('identifiers', fictiondb, 'identifier:isbn')
+        self.assertEqual(isbn.accessibleName(), 'isbn:9780765397539')
+        self.assertTrue(isbn.isChecked())
+        self.assertTrue(isbn.icon().isNull())
+        fictiondb_value = self.outcomes[0].results[0].identifiers['fictiondb']
+        self.assertEqual(self.submit('identifiers', f'fictiondb:{fictiondb_value}, goodreads:typed').text(), '')
+        self.assertTrue(self.control('identifiers', fictiondb, 'identifier:fictiondb').isChecked())
+        for column in ('source:Goodreads', model.RESULT):
+            self.assertFalse(self.control('identifiers', column, 'identifier:goodreads').icon().isNull())
+        with patch.object(QToolTip, 'showText') as show_error:
+            self.assertEqual(self.submit('identifiers', 'untouched:123, bad').text(), 'untouched:123, bad')
+        show_error.assert_called_once()
+        self.assertIn('key:value', show_error.call_args.args[1])
+        self.assertNotIn('untouched', self.dialog.state.value('identifiers', model.RESULT))
+        self.assertEqual(self.submit('identifiers', 'isbn:0-7653-9753-6').text(), '')
+        self.assertEqual(self.dialog.state.value('identifiers', model.RESULT)['isbn'], '9780765397539')
+        click(self.control('identifiers', model.RESULT, 'identifier:goodreads'))
+        self.assertNotIn('goodreads', self.dialog.state.value('identifiers', model.RESULT))
 
 
 if __name__ == '__main__':

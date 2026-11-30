@@ -5,6 +5,8 @@ import math
 import re
 import unicodedata
 
+from .merge import normalize_identifiers
+
 
 def clean(value):
     return ' '.join(unicodedata.normalize('NFC', value or '').split())
@@ -38,7 +40,7 @@ def normalized(field, value):
     if field == 'tags':
         return frozenset(tag.casefold() for tag in (value or [])) or None
     if field == 'identifiers':
-        return value or None
+        return normalize_identifiers(value) if value else None
     if field == 'comments':
         return (value or '').strip() or None
     raise KeyError(field)
@@ -90,6 +92,17 @@ def edit_unchanged(field, text, value):
 def parse_manual(field, text, language_ok=None):
     """language_ok: optional callable(code) -> bool, injected by the Calibre layer."""
     text = text.strip()
+    if field == 'tags':
+        return [tag.strip() for tag in text.split(',') if tag.strip()]
+    if field == 'identifiers':
+        values = {}
+        for entry in text.split(',') if text else ():
+            key, _, value = entry.partition(':')
+            key, value = key.strip().lower(), value.strip()
+            if not key or not value:
+                raise ValueError('Use key:value for each identifier, separated by commas.')
+            values[key] = value
+        return normalize_identifiers(values)
     if not text:
         return [] if field in ('authors', 'languages') else (None, None) if field == 'series' else None
     if field in ('title', 'publisher'):

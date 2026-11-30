@@ -72,7 +72,8 @@ class MetadataGrid(QTableWidget):
                 cell = self.cellWidget(row, col)
                 if cell is not None:
                     name = widget_focus.objectName() if widget_focus and cell.isAncestorOf(widget_focus) else ''
-                    merge_positions[field, key] = (cell.verticalScrollBar().value(), name)
+                    draft = (cell.entry.text(), cell.entry.cursorPosition()) if cell.entry is not None else None
+                    merge_positions[field, key] = (cell.scroll.verticalScrollBar().value(), name, draft)
                     self.removeCellWidget(row, col)
         self.column_keys = tuple(column.key for column in self.state.columns)
         blocker = QSignalBlocker(self)
@@ -124,14 +125,17 @@ class MetadataGrid(QTableWidget):
             self.setColumnWidth(col, 210)
         self.horizontalHeader().setStretchLastSection(True)
         self.resizeRowsToContents()
-        for field, height in zip(MERGE_FIELDS, (134, 113, 42)):
+        for field, height in zip(MERGE_FIELDS, (155, 140, 42)):
             self.setRowHeight(FIELDS.index(field), height)
         if focused[0] >= 0 and focused[1] < self.columnCount():
             self.setCurrentCell(focused[0], self.column_keys.index(focused_key) + 1 if focused_key else focused[1])
-        for (field, key), (offset, name) in merge_positions.items():
+        for (field, key), (offset, name, draft) in merge_positions.items():
             if key in self.column_keys:
                 cell = self.cellWidget(FIELDS.index(field), self.column_keys.index(key) + 1)
-                cell.verticalScrollBar().setValue(offset)
+                cell.scroll.verticalScrollBar().setValue(offset)
+                if draft is not None:
+                    cell.entry.setText(draft[0])
+                    cell.entry.setCursorPosition(draft[1])
                 if name and (control := cell.findChild(QWidget, name)) is not None:
                     control.setFocus()
         del blocker

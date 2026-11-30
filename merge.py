@@ -24,6 +24,34 @@ def merge_identifiers(selected, incoming):
     return {**selected, **incoming}
 
 
+def normalize_isbn(value):
+    if not value:
+        return value
+    isbn = re.sub(r'[^0-9X]', '', value.upper())
+    if len(isbn) not in (10, 13) or len(set(isbn)) == 1:
+        return value
+    if len(isbn) == 10:
+        if not isbn[:9].isdigit():
+            return value
+        check = sum(i * int(digit) for i, digit in enumerate(isbn[:9], 1)) % 11
+        if isbn[-1] != ('X' if check == 10 else str(check)):
+            return value
+        prefix = '978' + isbn[:9]
+        return prefix + isbn13_check_digit(prefix)
+    if isbn[:12].isdigit() and isbn[-1] == isbn13_check_digit(isbn):
+        return isbn
+    return value
+
+
+def isbn13_check_digit(isbn):
+    return str(-sum(int(digit) * (3 if i % 2 else 1) for i, digit in enumerate(isbn[:12])) % 10)
+
+
+def normalize_identifiers(identifiers):
+    return {key: normalize_isbn(value) if key == 'isbn' else value
+            for key, value in identifiers.items()}
+
+
 def without_identifier(selected, key):
     return {name: value for name, value in selected.items() if name != key}
 

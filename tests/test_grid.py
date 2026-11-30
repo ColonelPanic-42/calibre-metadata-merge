@@ -54,8 +54,8 @@ class GridTests(unittest.TestCase):
         row = model.FIELDS.index(field)
         self.grid.setCurrentCell(row, self.grid.columnCount() - 1)
         key(self.grid, trigger)
-        editor = next((editor for editor in self.grid.findChildren(QLineEdit) if editor.isVisible()), None)
-        self.assertIsNotNone(editor)
+        editor = self.grid.active_editor
+        self.assertIsInstance(editor, QLineEdit)
         self.assertTrue(editor.isVisible())
         editor.setText(text)
         key(editor, Qt.Key.Key_Return)

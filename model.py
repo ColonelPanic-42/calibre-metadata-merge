@@ -5,7 +5,10 @@ from datetime import datetime
 from enum import Enum
 from copy import deepcopy
 
-from .merge import append_comments, identifier_alternatives, merge_identifiers, toggle_tag, unique_tags, without_identifier
+from .merge import (
+    append_comments, identifier_alternatives, merge_identifiers, normalize_identifiers,
+    toggle_tag, unique_tags, without_identifier,
+)
 
 
 class Status(str, Enum):
@@ -76,11 +79,11 @@ def decide_status(result_count: int, error: str | None = None,
 def merge_identifiers_for_covers(current: dict[str, str],
                                  outcomes: list[SourceOutcome]) -> dict[str, str]:
     """Keep current identifiers; first encountered value wins for missing keys."""
-    merged = dict(current)
+    merged = normalize_identifiers(current)
     for outcome in outcomes:
         for result in outcome.results:
             if not is_junk(result):
-                for key, value in result.identifiers.items():
+                for key, value in normalize_identifiers(result.identifiers).items():
                     merged.setdefault(key, value)
     return merged
 
@@ -150,7 +153,11 @@ class ResultState:
             return self.fields[field].value
         result = next(c.result for c in self.columns if c.key == column)
         value = field_value(result, field)
-        return unique_tags(value) if field == 'tags' else value
+        if field == 'tags':
+            return unique_tags(value)
+        if field == 'identifiers':
+            return normalize_identifiers(value)
+        return value
 
     def select(self, field, column):
         from .textutil import normalized
@@ -181,10 +188,21 @@ class ResultState:
 
     def add_identifier(self, key, value):
         selected = self.value('identifiers', RESULT)
-        self.fields['identifiers'] = FieldValue(merge_identifiers(selected, {key: value}), None)
+        self.fields['identifiers'] = FieldValue(merge_identifiers(selected, normalize_identifiers({key: value})), None)
 
     def remove_identifier(self, key):
         self.fields['identifiers'] = FieldValue(without_identifier(self.value('identifiers', RESULT), key), None)
+
+    def add_manual_chips(self, field, values):
+        selected = self.value(field, RESULT)
+        if field == 'tags':
+            merged = unique_tags([*selected, *values])
+        else:
+            merged = merge_identifiers(selected, normalize_identifiers(values))
+        if merged == selected:
+            return False
+        self.set_manual(field, merged)
+        return True
 
     def identifier_alternatives(self, key, value):
         return identifier_alternatives(key, value, (self.value('identifiers', c.key) for c in self.columns))
@@ -198,6 +216,8 @@ class ResultState:
     def set_manual(self, field, value):
         if field == 'tags':
             value = unique_tags(value)
+        elif field == 'identifiers':
+            value = normalize_identifiers(value)
         self.fields[field] = FieldValue(deepcopy(value), None, True)
 
     def select_cover(self, cover: CoverResult | None):

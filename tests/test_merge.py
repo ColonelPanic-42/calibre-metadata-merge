@@ -1,8 +1,11 @@
-from support import model, module
+import pytest
+
+from support import model, module, textutil
 
 
 fixtures = module('tests.fixtures')
 planner = module('applyplan')
+merge = module('merge')
 
 GOOGLE = 'source:Google'
 GOODREADS = 'source:Goodreads'
@@ -90,3 +93,47 @@ def test_only_changed_merge_fields_are_planned_and_can_clear():
     assert planner.plan_writes(current, dict(tags=tags)) == [planner.Write('tags', [EXACT_TAG])]
     assert planner.plan_writes(current, dict(tags=[], identifiers={}, comments=' ')) == [
         planner.Write('tags', []), planner.Write('identifiers', {}), planner.Write('comments', None)]
+
+
+def test_manual_chips_deduplicate_replace_and_flag_conflicts():
+    current, outcomes = fixtures.fixtures()
+    state = model.ResultState(current, outcomes)
+    parse = textutil.parse_manual
+    assert state.add_manual_chips('tags', parse('tags', ' fantasy, Science fiction , New Tag, FANTASY'))
+    assert state.value('tags', model.RESULT) == [*current.tags, 'fantasy', 'New Tag']
+    assert not state.add_manual_chips('tags', parse('tags', 'FANTASY'))
+    assert state.add_manual_chips('identifiers', parse(
+        'identifiers', 'Goodreads: other, url: https://example.test/book, goodreads:other'))
+    assert state.value('identifiers', model.RESULT)['url'] == 'https://example.test/book'
+    assert state.identifier_alternatives('goodreads', 'other') == ('33387769',)
+    assert state.identifier_alternatives('goodreads', '33387769') == ('other',)
+    assert not state.add_manual_chips('identifiers', parse('identifiers', 'GOODREADS:other'))
+
+
+@pytest.mark.parametrize('text', ['goodreads', 'goodreads:', ':123', 'goodreads:123, malformed'])
+def test_manual_identifier_requires_nonempty_key_and_value(text):
+    with pytest.raises(ValueError, match='key:value'):
+        textutil.parse_manual('identifiers', text)
+
+
+@pytest.mark.parametrize(('value', 'expected'), [
+    ('0-7653-9753-6', '9780765397539'), ('0 8044 2957 x', '9780804429573'),
+    ('978-0-7653 9753-9', '9780765397539'), ('0-7653-9753-0', '0-7653-9753-0'),
+    ('9780765397530', '9780765397530'), ('0000000000', '0000000000'),
+])
+def test_normalize_isbn(value, expected):
+    assert merge.normalize_isbn(value) == expected
+
+
+def test_equivalent_isbn_encodings_do_not_conflict_or_require_a_write():
+    current, outcomes = fixtures.fixtures()
+    current.identifiers['isbn'] = '0-7653-9753-6'
+    outcomes[0].results[0].identifiers['isbn'] = '0 7653 9753 6'
+    state = model.ResultState(current, outcomes)
+    for key in (model.CURRENT, model.RESULT, FICTIONDB, GOODREADS):
+        assert state.value('identifiers', key)['isbn'] == '9780765397539'
+    assert not state.identifier_alternatives('isbn', '9780765397539')
+    assert not state.add_manual_chips('identifiers', textutil.parse_manual('identifiers', 'isbn:0-7653-9753-6'))
+    assert planner.plan_writes(current, {'identifiers': state.value('identifiers', model.RESULT)}) == []
+    writes = planner.plan_writes(current, {'identifiers': {'isbn': '0 8044 2957 X'}})
+    assert writes == [planner.Write('identifiers', {'isbn': '9780804429573'})]

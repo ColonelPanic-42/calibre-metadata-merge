@@ -18,6 +18,7 @@ from calibre.ebooks.metadata.sources.identify import identify
 from calibre.ebooks.metadata.sources.update import patch_plugins
 from calibre.utils.imghdr import identify as identify_image
 
+from .merge import normalize_identifiers
 from .model import CoverResult, SourceOutcome, SourceResult, decide_status, is_junk
 
 
@@ -53,13 +54,13 @@ def _convert(name, mi, relevance):
         series=mi.series, series_index=float(mi.series_index) if mi.series_index is not None else None,
         tags=list(mi.tags or []), publisher=mi.publisher, pubdate=mi.pubdate,
         rating=float(mi.rating) if mi.rating is not None else None,
-        languages=list(mi.languages or []), identifiers=dict(mi.get_identifiers()),
+        languages=list(mi.languages or []), identifiers=normalize_identifiers(mi.get_identifiers()),
         comments=mi.comments, relevance=relevance)
 
 
 def _kwargs(identity, timeout):
     return dict(title=identity.title, authors=list(identity.authors),
-                identifiers=dict(identity.identifiers), timeout=timeout)
+                identifiers=normalize_identifiers(identity.identifiers), timeout=timeout)
 
 
 def safe_patch_plugins():

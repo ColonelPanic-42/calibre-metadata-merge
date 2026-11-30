@@ -45,7 +45,7 @@ def plan_writes(current: SourceResult, result_values: dict,
         elif field == 'tags':
             value = unique_tags(value or [])
         elif field == 'identifiers':
-            value = value or {}
+            value = norm or {}
         elif field == 'comments':
             value = norm
         elif norm is None:
