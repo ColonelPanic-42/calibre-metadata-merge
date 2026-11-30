@@ -109,10 +109,11 @@ class MergeCell(QWidget):
         if column == RESULT and field in ('tags', 'identifiers'):
             self.entry = ChipInput(self)
             self.entry.setObjectName('add:' + field)
-            label = 'Add tags' if field == 'tags' else 'Add key:value identifiers'
+            label = 'Add tags' if field == 'tags' else 'Add one identifier (key:value)'
             self.entry.setAccessibleName(label)
             self.entry.setPlaceholderText(label + '…')
-            self.entry.setToolTip(label + ' · Separate entries with commas, then press Enter')
+            self.entry.setToolTip('Separate tags with commas, then press Enter' if field == 'tags'
+                                  else 'Enter one key:value identifier, then press Enter')
             self.entry.submitted.connect(self.submit_entry)
             layout.addWidget(self.entry)
 

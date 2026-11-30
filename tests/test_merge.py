@@ -102,15 +102,15 @@ def test_manual_chips_deduplicate_replace_and_flag_conflicts():
     assert state.add_manual_chips('tags', parse('tags', ' fantasy, Science fiction , New Tag, FANTASY'))
     assert state.value('tags', model.RESULT) == [*current.tags, 'fantasy', 'New Tag']
     assert not state.add_manual_chips('tags', parse('tags', 'FANTASY'))
-    assert state.add_manual_chips('identifiers', parse(
-        'identifiers', 'Goodreads: other, url: https://example.test/book, goodreads:other'))
-    assert state.value('identifiers', model.RESULT)['url'] == 'https://example.test/book'
+    assert state.add_manual_chips('identifiers', parse('identifiers', 'Goodreads: other'))
+    assert state.add_manual_chips('identifiers', parse('identifiers', 'url: https://example.test/book,1'))
+    assert state.value('identifiers', model.RESULT)['url'] == 'https://example.test/book,1'
     assert state.identifier_alternatives('goodreads', 'other') == ('33387769',)
     assert state.identifier_alternatives('goodreads', '33387769') == ('other',)
     assert not state.add_manual_chips('identifiers', parse('identifiers', 'GOODREADS:other'))
 
 
-@pytest.mark.parametrize('text', ['goodreads', 'goodreads:', ':123', 'goodreads:123, malformed'])
+@pytest.mark.parametrize('text', ['goodreads', 'goodreads:', ':123', 'bad,key:value'])
 def test_manual_identifier_requires_nonempty_key_and_value(text):
     with pytest.raises(ValueError, match='key:value'):
         textutil.parse_manual('identifiers', text)

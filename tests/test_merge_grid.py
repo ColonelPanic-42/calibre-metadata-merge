@@ -222,12 +222,14 @@ class MergeGridTests(unittest.TestCase):
         self.assertTrue(isbn.isChecked())
         self.assertTrue(isbn.icon().isNull())
         fictiondb_value = self.outcomes[0].results[0].identifiers['fictiondb']
-        self.assertEqual(self.submit('identifiers', f'fictiondb:{fictiondb_value}, goodreads:typed').text(), '')
+        self.assertEqual(self.submit('identifiers', f'fictiondb:{fictiondb_value}').text(), '')
+        self.assertEqual(self.submit('identifiers', 'goodreads:typed,with comma').text(), '')
+        self.assertEqual(self.dialog.state.value('identifiers', model.RESULT)['goodreads'], 'typed,with comma')
         self.assertTrue(self.control('identifiers', fictiondb, 'identifier:fictiondb').isChecked())
         for column in ('source:Goodreads', model.RESULT):
             self.assertFalse(self.control('identifiers', column, 'identifier:goodreads').icon().isNull())
         with patch.object(QToolTip, 'showText') as show_error:
-            self.assertEqual(self.submit('identifiers', 'untouched:123, bad').text(), 'untouched:123, bad')
+            self.assertEqual(self.submit('identifiers', 'untouched, bad').text(), 'untouched, bad')
         show_error.assert_called_once()
         self.assertIn('key:value', show_error.call_args.args[1])
         self.assertNotIn('untouched', self.dialog.state.value('identifiers', model.RESULT))

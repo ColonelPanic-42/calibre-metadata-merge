@@ -95,14 +95,13 @@ def parse_manual(field, text, language_ok=None):
     if field == 'tags':
         return [tag.strip() for tag in text.split(',') if tag.strip()]
     if field == 'identifiers':
-        values = {}
-        for entry in text.split(',') if text else ():
-            key, _, value = entry.partition(':')
-            key, value = key.strip().lower(), value.strip()
-            if not key or not value:
-                raise ValueError('Use key:value for each identifier, separated by commas.')
-            values[key] = value
-        return normalize_identifiers(values)
+        if not text:
+            return {}
+        key, _, value = text.partition(':')
+        key, value = key.strip().lower(), value.strip()
+        if not key or ',' in key or not value:
+            raise ValueError('Enter one identifier in key:value format.')
+        return normalize_identifiers({key: value})
     if not text:
         return [] if field in ('authors', 'languages') else (None, None) if field == 'series' else None
     if field in ('title', 'publisher'):
