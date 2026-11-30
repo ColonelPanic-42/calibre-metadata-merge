@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QMouseEvent, QPlainTextEdit, QPoint, QPointF, QTimer, Qt, QWidget
+from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QKeyEvent, QMouseEvent, QPlainTextEdit, QPoint, QPointF, QTimer, Qt, QWidget
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 
@@ -68,6 +68,19 @@ class MergeGridTests(unittest.TestCase):
         cell.ensureWidgetVisible(control, 0, 0)
         QApplication.processEvents()
         return control
+
+    def test_enter_on_focused_tag_chip_does_not_select_stale_grid_cell(self):
+        google = 'source:Google'
+        self.grid.setCurrentCell(model.FIELDS.index('title'), self.grid.column_keys.index(google) + 1)
+        tag = self.control('tags', google, 'tag:' + EXACT_TAG)
+        tag.setFocus()
+        QApplication.processEvents()
+        self.assertIs(QApplication.focusWidget(), tag)
+        QApplication.sendEvent(tag, QKeyEvent(
+            QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+        QApplication.processEvents()
+        self.assertEqual(self.dialog.state.value('title', model.RESULT), self.current.title)
+        self.assertIn(EXACT_TAG, self.dialog.state.value('tags', model.RESULT))
 
     def test_chips_and_comments_apply_only_changed_fields_to_library(self):
         google, goodreads, fictiondb = 'source:Google', 'source:Goodreads', 'source:FictionDB'

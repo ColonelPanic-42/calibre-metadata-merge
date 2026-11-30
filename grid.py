@@ -1,5 +1,5 @@
 from qt.core import (
-    QAbstractItemView, QApplication, QHeaderView, QLineEdit, QPalette, QSignalBlocker,
+    QAbstractButton, QAbstractItemView, QApplication, QHeaderView, QLineEdit, QPalette, QSignalBlocker,
     QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTimer, QToolTip, QWidget, Qt, pyqtSignal,
 )
 
@@ -214,6 +214,11 @@ class MetadataGrid(QTableWidget):
             super().keyPressEvent(event)
             return
         if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+            focus = QApplication.focusWidget()
+            if isinstance(focus, QAbstractButton) and self.isAncestorOf(focus):
+                event.accept()
+                focus.click()
+                return
             row, column = self.currentRow(), self.currentColumn()
             if row >= 0 and column > 0:
                 field, key = FIELDS[row], self.column_keys[column - 1]
