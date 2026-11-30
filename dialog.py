@@ -31,6 +31,7 @@ class MetadataMergeDialog(QDialog):
         self.status = QLabel(self)
         layout.addWidget(self.status)
         layout.addWidget(QLabel('Click a value to select it · Click a column heading to take all · Double-click Result or press F2 to edit', self))
+        layout.addWidget(QLabel('Toggle tags · Click Result chips to remove them · Type new tags or identifiers and press Enter · Append comments with + or Shift-click', self))
         self.grid = MetadataGrid(self.state, lang_name, self, language_ok)
         layout.addWidget(self.grid, 1)
         self.covers = CoverStrip(self.state, current_cover, self)
@@ -48,7 +49,7 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(self.buttons)
         self.finished.connect(self._finished)
         self.update_status()
-        self.resize(1180, 620)
+        self.resize(1180, min(945, self.screen().availableGeometry().height() - 48))
 
     def request_apply(self):
         editor = self.grid.active_editor
@@ -61,6 +62,8 @@ class MetadataMergeDialog(QDialog):
             self.grid.show_edit_error(row, self.grid.invalid_edits[row][1])
             self.grid.setCurrentCell(row, self.grid.columnCount() - 1)
             self.grid.editItem(self.grid.currentItem())
+            return
+        if self.grid.focus_pending_chip_entry():
             return
         self.apply_requested.emit()
 

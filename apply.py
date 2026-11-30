@@ -4,6 +4,7 @@ from datetime import timezone
 
 from calibre.utils.date import is_date_undefined
 
+from .merge import normalize_identifiers
 from .model import SourceResult
 
 
@@ -25,7 +26,7 @@ def read_cover(db, book_id):
     return db.new_api.cover(book_id)
 
 
-def apply_plan(db, book_id, writes):
+def apply_plan(db, book_id, writes, *, initial_identifiers=None):
     written = []
     for write in writes:
         if write.field == 'series':
@@ -36,6 +37,19 @@ def apply_plan(db, book_id, writes):
         elif write.field == 'cover':
             db.new_api.set_cover({book_id: write.value})
             written.append('cover')
+        elif write.field == 'tags':
+            db.new_api.set_field('tags', {book_id: write.value}, allow_case_change=False)
+            written.append('tags')
+        elif write.field == 'identifiers' and initial_identifiers is not None:
+            live = db.new_api.field_for('identifiers', book_id)
+            initial = normalize_identifiers(initial_identifiers)
+            removed = initial_identifiers.keys() - write.value.keys()
+            merged = {key: value for key, value in live.items() if key not in removed}
+            merged.update((key, value) for key, value in write.value.items()
+                          if initial.get(key) != value)
+            if merged != live:
+                db.new_api.set_field('identifiers', {book_id: merged})
+                written.append('identifiers')
         else:
             db.new_api.set_field(write.field, {book_id: write.value})
             written.append(write.field)

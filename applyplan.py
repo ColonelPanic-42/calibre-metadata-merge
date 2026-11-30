@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 import math
 
+from .merge import unique_tags
 from .model import CoverResult, FIELDS, FIELD_LABELS, SourceResult, field_value
 from .textutil import normalized
 
@@ -41,6 +42,12 @@ def plan_writes(current: SourceResult, result_values: dict,
             value = (value[0], norm[1]) if norm is not None else (None, 1.0)
         elif field == 'rating':
             value = int(value * 2) if value is not None else None
+        elif field == 'tags':
+            value = unique_tags(value or [])
+        elif field == 'identifiers':
+            value = norm or {}
+        elif field == 'comments':
+            value = norm
         elif norm is None:
             value = [] if field == 'languages' else None
         writes.append(Write(field, deepcopy(value)))

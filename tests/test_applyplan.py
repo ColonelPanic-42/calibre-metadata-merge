@@ -116,4 +116,4 @@ def test_write_values_are_copied_and_unknown_fields_rejected():
     write.value.append('deu')
     assert languages == ['fra']
     with pytest.raises(planner.ValidationError, match='Unsupported'):
-        planner.plan_writes(current, {'comments': 'Not M3'})
+        planner.plan_writes(current, {'custom_field': 'Unsupported'})

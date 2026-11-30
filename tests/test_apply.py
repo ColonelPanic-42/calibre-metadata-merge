@@ -155,6 +155,22 @@ class ApplyTests(unittest.TestCase):
         action.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit.assert_not_called()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
+    def test_dialog_identifier_changes_preserve_live_changes_to_untouched_keys(self):
+        initial = {'isbn': 'old', 'google': 'old', 'amazon': 'old', 'goodreads': 'old'}
+        db = self.db.new_api
+        db.set_field('identifiers', {self.book_id: initial})
+        self.current = adapter.read_current(self.db, self.book_id)
+        dialog, _, _ = self.review()
+        dialog.state.add_identifier('isbn', 'chosen')
+        dialog.state.add_identifier('fictiondb', 'added')
+        dialog.state.remove_identifier('amazon')
+        db.set_field('identifiers', {self.book_id: {
+            'isbn': 'concurrent', 'google': 'new', 'amazon': 'new', 'wikidata': 'Q42'}})
+        dialog.apply_next.click()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(db.field_for('identifiers', self.book_id), {
+            'isbn': 'chosen', 'google': 'new', 'wikidata': 'Q42', 'fictiondb': 'added'})
+
     def test_dialog_cover_only_apply_refreshes_cover_browser(self):
         dialog, _, action = self.review()
         cover = model.CoverResult('Cover source', 240, 360, 'jpeg', Canvas(240, 360).export())

@@ -111,7 +111,7 @@ class MetadataMergeAction(InterfaceAction):
             error_dialog(dialog, 'Invalid metadata', str(err), show=True)
             return
         try:
-            written = apply_plan(db, book_id, writes)
+            written = apply_plan(db, book_id, writes, initial_identifiers=dialog.current.identifiers)
         except Exception as err:
             # Fields are written one by one, so some may already be saved. The review
             # compares against its original snapshot, which is now out of date, so a

@@ -1,14 +1,6 @@
-import importlib.util
-from pathlib import Path
-import sys
-
 import pytest
 
-
-spec = importlib.util.spec_from_file_location('merge_model', Path(__file__).resolve().parents[1] / 'model.py')
-model = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = model
-spec.loader.exec_module(model)
+from support import model
 
 
 @pytest.mark.parametrize('title,authors,junk', [
