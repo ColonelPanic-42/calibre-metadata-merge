@@ -79,11 +79,11 @@ def decide_status(result_count: int, error: str | None = None,
 def merge_identifiers_for_covers(current: dict[str, str],
                                  outcomes: list[SourceOutcome]) -> dict[str, str]:
     """Keep current identifiers; first encountered value wins for missing keys."""
-    merged = normalize_identifiers(current)
+    merged = dict(current)
     for outcome in outcomes:
         for result in outcome.results:
             if not is_junk(result):
-                for key, value in normalize_identifiers(result.identifiers).items():
+                for key, value in result.identifiers.items():
                     merged.setdefault(key, value)
     return merged
 
