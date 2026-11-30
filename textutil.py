@@ -1,13 +1,12 @@
 """Pure field presentation, comparison and manual-input parsing."""
 
 from datetime import datetime, timezone
-from html import escape
 from html.parser import HTMLParser
 import math
 import re
 import unicodedata
 
-from .merge import normalize_identifiers
+from .merge import comment_fragment, has_markup, normalize_identifiers
 
 
 def clean(value):
@@ -145,22 +144,9 @@ def parse_manual(field, text, language_ok=None):
     raise KeyError(field)
 
 
-MARKUP = re.compile(r'</?[a-zA-Z][^>]*>')
 BLOCK_TAGS = frozenset(('p', 'br', 'div', 'li', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
                         'blockquote', 'ul', 'ol', 'tr', 'table', 'pre'))
 PREVIEW_LIMIT = 120
-
-
-def has_markup(text):
-    """True when comments contain HTML tags (entities alone are not markup)."""
-    return bool(MARKUP.search(text or ''))
-
-
-def comment_fragment(text):
-    """HTML for comments: markup is kept as is, plain text is escaped with line breaks kept."""
-    if has_markup(text):
-        return text
-    return '<p>' + '<br>'.join(escape(line) for line in (text or '').splitlines()) + '</p>'
 
 
 class _CommentText(HTMLParser):

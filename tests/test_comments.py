@@ -107,7 +107,7 @@ class CommentsTests(unittest.TestCase):
         self.assertGreaterEqual(height, 3 * line)
         self.assertLess(height, 5 * line)
         cell = self.cell(GOODREADS)
-        self.assertLessEqual(cell.widget().sizeHint().height(), cell.viewport().height())
+        self.assertLessEqual(cell.body.sizeHint().height(), cell.scroll.viewport().height())
 
     def test_click_shift_click_and_plus_still_merge(self):
         click(self.control(FICTIONDB, 'comments:value'))

@@ -6,7 +6,8 @@ from qt.core import (
 from calibre.gui2.comments_editor import Editor
 from calibre.library.comments import comments_to_html
 
-from .textutil import comment_fragment, has_markup
+from .merge import comment_fragment
+from .textutil import has_markup
 
 
 class OfflineBrowser(QTextBrowser):

@@ -1,6 +1,11 @@
 """Pure rules for merging tags, identifiers and comments."""
 
-from .textutil import comment_fragment
+from html import escape
+import re
+
+MARKUP = re.compile(r'</?[a-zA-Z][^>]*>')
+
+
 
 
 def unique_tags(tags):
@@ -64,3 +69,15 @@ def append_comments(current, incoming):
     if not current or not current.strip():
         return incoming
     return f'{comment_fragment(current)}\n<p><br></p>\n{comment_fragment(incoming)}'
+
+
+def has_markup(text):
+    """True when comments contain HTML tags (entities alone are not markup)."""
+    return bool(MARKUP.search(text or ''))
+
+
+def comment_fragment(text):
+    """HTML for comments: markup is kept as is, plain text is escaped with line breaks kept."""
+    if has_markup(text):
+        return text
+    return '<p>' + '<br>'.join(escape(line) for line in (text or '').splitlines()) + '</p>'
