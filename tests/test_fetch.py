@@ -128,8 +128,10 @@ class FetchTests(unittest.TestCase):
 
     def test_source_cache_race_does_not_stop_fetch(self):
         fetch.patch_plugins.side_effect = RuntimeError('dictionary changed size during iteration')
-        fetch.safe_patch_plugins()
-        self.assertEqual(fetch.fetch_all(self.identity, sources=[], timeout=1), [])
+        self.source('ok', 'ok')
+        outcomes = fetch.fetch_all(self.identity, timeout=2)
+        fetch.patch_plugins.assert_called_once()
+        self.assertEqual([o.status for o in outcomes], ['ok'])
 
     def test_core_success_empty_error_junk_and_progress(self):
         for behavior in ('ok', 'empty', 'error', 'junk'):
