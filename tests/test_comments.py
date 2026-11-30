@@ -94,6 +94,8 @@ class CommentsTests(unittest.TestCase):
         lines = preview.text_label.text().split('\n')
         self.assertLessEqual(len(lines), mergecells.PREVIEW_LINES)
         self.assertTrue(lines[-1].endswith('…'))
+        self.assertFalse(lines[-1].endswith('……'))
+        self.assertLessEqual(preview.fontMetrics().horizontalAdvance(lines[-1]), preview.width() - 12)
         self.assertTrue(preview.label.startswith('In a corporate-dominated spacefaring future'))
         self.assertEqual(preview.label, textutil.comment_preview(self.state.value('comments', GOODREADS)))
         self.assertEqual(self.control(FICTIONDB, 'comments:value').text_label.text(), 'As a...')

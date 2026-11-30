@@ -83,7 +83,10 @@ def elide_lines(text, font, width, max_lines=PREVIEW_LINES):
             break
     if clipped:
         lines = lines[:max_lines]
-        lines[-1] = metrics.elidedText(lines[-1] + '\u2026\u2026', Qt.TextElideMode.ElideRight, width)
+        last = lines[-1].rstrip(' .,;:\u2026')
+        while last and metrics.horizontalAdvance(last + '\u2026') > width:
+            last = last[:-1].rstrip(' .,;:')
+        lines[-1] = last + '\u2026'
     return '\n'.join(lines)
 
 
@@ -269,7 +272,7 @@ class MergeCell(QWidget):
         size = (preview_height(self.font()) - 2) // 3
         if (value or '').strip():
             expand = self.tool_button('comments:expand', 'Show full comments', size)
-            expand.setIcon(QIcon.ic('view.png'))
+            expand.setIcon(QIcon.ic('search.png'))
             expand.clicked.connect(self.view_comments)
             side.addWidget(expand)
         if self.column != RESULT:
@@ -286,7 +289,7 @@ class MergeCell(QWidget):
             font = QFont(badge.font())
             font.setPointSizeF(max(6.0, font.pointSizeF() * 0.7))
             badge.setFont(font)
-            badge.setFixedSize(size, size)
+            badge.setFixedSize(max(size, QFontMetrics(font).horizontalAdvance('HTML') + 6), size)
             badge.setStyleSheet('QLabel { border: 1px solid palette(mid); border-radius: 3px; }')
             side.addWidget(badge)
         side.addStretch(1)
