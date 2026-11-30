@@ -88,6 +88,42 @@ def merge_identifiers_for_covers(current: dict[str, str],
     return merged
 
 
+CHIP_REASON_LIMIT = 60
+
+
+@dataclass(frozen=True)
+class FailureChip:
+    kind: str  # 'metadata' or 'cover'
+    source_name: str
+    label: str
+    tooltip: str
+    failed: bool
+
+
+def failure_chips(outcomes, cover_outcomes=(), shown=()):
+    """Split finished outcomes into (failed, quiet) chips, in the given order.
+
+    Failed: error or aborted, labelled with the short reason. Quiet: sources
+    hidden from the grid because they returned nothing usable (empty, or ok
+    with no column in `shown`). Running sources and shown columns get no chip.
+    """
+    failed, quiet = [], []
+    for kind, items in (('metadata', outcomes), ('cover', cover_outcomes)):
+        suffix = '' if kind == 'metadata' else ' covers'
+        for outcome in items:
+            name = outcome.source_name
+            status = Status(outcome.status)
+            if status in (Status.ERROR, Status.ABORTED):
+                reason = outcome.error or status.value
+                short = reason if len(reason) <= CHIP_REASON_LIMIT else reason[:CHIP_REASON_LIMIT - 1] + '…'
+                failed.append(FailureChip(kind, name, f'{name}{suffix}: {short}',
+                                          f'{name}{suffix} {status.value}: {reason}. Click to show the log.', True))
+            elif status == Status.EMPTY or (kind == 'metadata' and status == Status.OK and name not in shown):
+                quiet.append(FailureChip(kind, name, name + suffix,
+                                         f'{name}{suffix} returned nothing usable. Click to show the log.', False))
+    return failed, quiet
+
+
 MERGE_FIELDS = ('tags', 'identifiers', 'comments')
 FIELDS = ('title', 'authors', 'series', 'publisher', 'pubdate', 'rating', 'languages', *MERGE_FIELDS)
 FIELD_LABELS = dict(zip(FIELDS, ('Title', 'Authors', 'Series', 'Publisher', 'Published', 'Rating', 'Languages',

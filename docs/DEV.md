@@ -16,7 +16,7 @@ export PATH="$HOME/opt/calibre:$PATH"
 
 # Development dependency only; no runtime third-party dependency is added.
 python3 -m pip install --user pytest
-TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py
+TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py tests/test_failure_text.py
 calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
@@ -25,6 +25,7 @@ TZ=Australia/Brisbane calibre-debug -e tests/test_apply.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_covers.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_merge_grid.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_comments.py
+TZ=Australia/Brisbane calibre-debug -e tests/test_failures.py
 
 # Network-dependent manual run, no library writes:
 calibre-debug -e tools/fetch_live.py
@@ -401,3 +402,21 @@ font-list 404/fallback warning from M0 recurred; browser startup completed in
 result occurred; those paths are covered by fakes through core. Other third-party
 fixture sources were not installed or re-tested. No new GUI surface or library
 write is part of M1, and no visual GUI check was performed for this milestone.
+
+## M7 failure chips and logs
+
+`tests/test_failure_text.py` covers chip classification and log rendering in pure
+code. `tests/test_failures.py` drives fake sources through the real core identify
+and cover code: the chip row, the log dialog (captured log, bold traceback, copy),
+metadata and cover retries that now succeed (column or cover added, chip removed),
+a retry that still fails, a source disabled before retry, a refused retry while a
+timed-out attempt is still running, and closing the review during a retry.
+
+Real GUI verification used the isolated profile and a temporary library
+(`~/calibre-dev/library-m7`) on `DISPLAY=:0`, with the installed plugin and
+fake sources injected by a launch script outside git
+(`~/calibre-dev/evidence/open_m7.py`): Fake ISFDB3 fails with HTTP 403 and then
+succeeds, Fake Wikidata always returns HTTP 429, Fake Edelweiss returns nothing and
+Fake Google Images fails its first cover download. Chips, log dialogs, copy and both
+retries were exercised with real mouse clicks. Screenshots are in
+`~/calibre-dev/evidence/m7-*.png` (not committed).

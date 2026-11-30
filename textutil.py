@@ -1,6 +1,7 @@
 """Pure field presentation, comparison and manual-input parsing."""
 
 from datetime import datetime, timezone
+from html import escape
 from html.parser import HTMLParser
 import math
 import re
@@ -199,3 +200,27 @@ def clip(text, limit=PREVIEW_LIMIT):
 
 def comment_preview(text, limit=PREVIEW_LIMIT):
     return clip(comment_text(text), limit)
+
+
+TRACEBACK = 'Traceback (most recent call last):'
+
+
+def log_html(text):
+    """Escaped, preformatted log with traceback blocks and source banners in bold.
+
+    Log text is plain and may contain fetched HTML; it is never interpreted.
+    """
+    if not (text or '').strip():
+        return '<p><i>This source produced no log output.</i></p>'
+    lines, in_traceback = [], False
+    for line in text.splitlines():
+        if line.startswith(TRACEBACK):
+            in_traceback = True
+            bold = True
+        elif in_traceback and line and not line[0].isspace():
+            in_traceback = False  # the exception summary closes the block
+            bold = True
+        else:
+            bold = in_traceback or line.startswith('*' * 10)
+        lines.append(f'<b>{escape(line)}</b>' if bold else escape(line))
+    return '<pre style="white-space:pre-wrap">' + '\n'.join(lines) + '</pre>'

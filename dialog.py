@@ -1,14 +1,19 @@
+from collections import Counter
 from threading import Event
 
 from qt.core import QAbstractItemDelegate, QDialog, QDialogButtonBox, QLabel, QVBoxLayout, Qt, pyqtSignal
 
 from .coverstrip import CoverStrip
 from .grid import MetadataGrid
-from .model import ResultState, SourceResult, Status
+from .logview import FailureChips, SourceLogDialog
+from .model import ResultState, SourceResult, Status, failure_chips
 
 
 class MetadataMergeDialog(QDialog):
     apply_requested = pyqtSignal()
+    # (kind, source name); kind is 'metadata' or 'cover'. The handler calls
+    # retry_started or retry_refused.
+    retry_requested = pyqtSignal(str, str)
 
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
                  book_number=1, book_count=1, lang_name=lambda code: code, abort=None,
@@ -22,6 +27,9 @@ class MetadataMergeDialog(QDialog):
         self.closed = False
         self.cover_outcomes = {}
         self.cover_total = None
+        self.retrying = set()
+        self.retry_covers = Counter()
+        self.log_dialogs = {}
         self.setWindowTitle('Metadata Merge')
         layout = QVBoxLayout(self)
         self.heading = QLabel(f'{self.current.title} — {" & ".join(self.current.authors)}\nBook {book_number} of {book_count}', self)
@@ -36,9 +44,8 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(self.grid, 1)
         self.covers = CoverStrip(self.state, current_cover, self)
         layout.addWidget(self.covers)
-        self.chips = QLabel(self)
-        self.chips.setTextFormat(Qt.TextFormat.PlainText)
-        self.chips.setWordWrap(True)
+        self.chips = FailureChips(self)
+        self.chips.log_requested.connect(self.show_log)
         layout.addWidget(self.chips)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         self.previous = self.buttons.addButton('Previous', QDialogButtonBox.ButtonRole.ActionRole)
@@ -78,6 +85,7 @@ class MetadataMergeDialog(QDialog):
         if self.state.add_outcome(outcome):
             self.grid.render()
         self.update_status()
+        self.outcome_finished('metadata', outcome)
 
     def set_total_sources(self, total):
         self.total_sources = total
@@ -90,13 +98,79 @@ class MetadataMergeDialog(QDialog):
 
     def add_cover(self, cover):
         if not self.closed:
-            self.covers.add_cover(cover)
+            if self.covers.add_cover(cover) and ('cover', cover.source_name) in self.retrying:
+                self.retry_covers[cover.source_name] += 1
             self.update_status()
 
     def add_cover_outcome(self, outcome):
         if not self.closed:
             self.cover_outcomes[outcome.source_name] = outcome
             self.update_status()
+            self.outcome_finished('cover', outcome)
+
+    def outcomes_for(self, kind):
+        return self.cover_outcomes if kind == 'cover' else self.outcomes
+
+    def show_log(self, kind, name):
+        outcome = self.outcomes_for(kind).get(name)
+        if self.closed or outcome is None:
+            return None
+        viewer = self.log_dialogs.get((kind, name))
+        if viewer is None:
+            viewer = SourceLogDialog(kind, outcome, self)
+            viewer.retry_requested.connect(lambda: self.request_retry(kind, name))
+            viewer.finished.connect(lambda: self.log_dialogs.pop((kind, name), None))
+            viewer.set_retrying((kind, name) in self.retrying)
+            self.log_dialogs[(kind, name)] = viewer
+        viewer.show()
+        viewer.raise_()
+        viewer.activateWindow()
+        return viewer
+
+    def request_retry(self, kind, name):
+        if not self.closed and (kind, name) not in self.retrying:
+            self.retry_requested.emit(kind, name)
+
+    def retry_started(self, kind, name):
+        if self.closed:
+            return
+        self.retrying.add((kind, name))
+        if kind == 'cover':
+            self.retry_covers.pop(name, None)
+        viewer = self.log_dialogs.get((kind, name))
+        if viewer is not None:
+            viewer.set_retrying(True)
+        self.update_status()
+
+    def retry_refused(self, kind, name, message):
+        viewer = self.log_dialogs.get((kind, name))
+        if viewer is not None:
+            viewer.set_note(message)
+
+    def outcome_finished(self, kind, outcome):
+        key = (kind, outcome.source_name)
+        retried = key in self.retrying
+        self.retrying.discard(key)
+        if retried:
+            self.update_status()
+        viewer = self.log_dialogs.get(key)
+        if viewer is None:
+            if retried and kind == 'cover':
+                self.retry_covers.pop(outcome.source_name, None)
+            return
+        viewer.set_outcome(outcome)
+        if not retried:
+            return
+        viewer.set_retrying(False)
+        status = Status(outcome.status)
+        if kind == 'cover':
+            count = self.retry_covers.pop(outcome.source_name, 0)
+            note = f'Retry finished ({status.value}): {count} new cover(s) added to the strip.'
+        elif any(c.label == outcome.source_name for c in self.state.columns):
+            note = f'Retry returned {len(outcome.results)} result(s); the {outcome.source_name} column was added.'
+        else:
+            note = f'Retry finished: {status.value}' + (f' ({outcome.error}).' if outcome.error else '; no usable results.')
+        viewer.set_note(note)
 
     def update_status(self):
         finished = sum(o.status != Status.RUNNING for o in self.outcomes.values())
@@ -105,9 +179,9 @@ class MetadataMergeDialog(QDialog):
             completed = len(self.cover_outcomes)
             phase = 'Fetching covers' if completed < self.cover_total else 'Finished covers'
             self.status.setText(f'{phase}: {completed} of {self.cover_total} sources · {self.covers.count() - 1} covers')
-        hidden = [f'{o.source_name}: {o.status.value if isinstance(o.status, Status) else o.status}' +
-                  (f' ({o.error})' if o.error else '') for o in self.outcomes.values()
-                  if o.status != Status.OK or not any(c.label == o.source_name for c in self.state.columns)]
-        hidden.extend(f'{o.source_name} covers: {o.status.value}' + (f' ({o.error})' if o.error else '')
-                      for o in self.cover_outcomes.values() if o.status != Status.OK)
-        self.chips.setText(' · '.join(hidden) if hidden else 'All completed sources returned metadata.')
+        if self.retrying:
+            names = sorted(f'{n} covers' if k == 'cover' else n for k, n in self.retrying)
+            self.status.setText(self.status.text() + ' · Retrying ' + ', '.join(names))
+        shown = {c.label for c in self.state.columns[1:-1]}
+        self.chips.set_chips(*failure_chips(self.outcomes.values(), self.cover_outcomes.values(), shown),
+                             self.retrying)
