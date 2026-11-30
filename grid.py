@@ -213,6 +213,17 @@ class MetadataGrid(QTableWidget):
         item.setToolTip(message)
         QToolTip.showText(self.viewport().mapToGlobal(self.visualItemRect(item).center()), message, self)
 
+    def focus_pending_chip_entry(self):
+        column = self.columnCount() - 1
+        for field in ('tags', 'identifiers'):
+            row = FIELDS.index(field)
+            cell = self.cellWidget(row, column)
+            if cell.entry.text().strip():
+                self.scrollToItem(self.item(row, column))
+                cell.focus_pending_entry()
+                return True
+        return False
+
     def keyPressEvent(self, event):
         if QAbstractItemView.state(self) == QAbstractItemView.State.EditingState:
             super().keyPressEvent(event)

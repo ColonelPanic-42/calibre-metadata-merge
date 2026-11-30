@@ -121,13 +121,26 @@ class MergeCell(QWidget):
         try:
             values = parse_manual(self.field, self.entry.text())
         except ValueError as err:
-            QToolTip.showText(self.entry.mapToGlobal(self.entry.rect().bottomLeft()), str(err), self.entry)
+            self.show_entry_error(str(err))
             return
         QToolTip.hideText()
         self.entry.clear()
         if self.grid.state.add_manual_chips(self.field, values):
             self.grid.schedule_render()
             self.grid.changed.emit()
+
+    def focus_pending_entry(self):
+        self.entry.setFocus()
+        try:
+            parse_manual(self.field, self.entry.text())
+        except ValueError as err:
+            message = str(err)
+        else:
+            message = 'Press Enter to add this text or clear it before applying.'
+        self.show_entry_error(message)
+
+    def show_entry_error(self, message):
+        QToolTip.showText(self.entry.mapToGlobal(self.entry.rect().bottomLeft()), message, self.entry)
 
     def change(self, method, *args):
         method(*args)

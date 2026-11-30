@@ -238,6 +238,31 @@ class MergeGridTests(unittest.TestCase):
         click(self.control('identifiers', model.RESULT, 'identifier:goodreads'))
         self.assertNotIn('goodreads', self.dialog.state.value('identifiers', model.RESULT))
 
+    def test_apply_focuses_rejected_or_unsubmitted_chip_entries(self):
+        requested = Mock()
+        self.dialog.apply_requested.connect(requested)
+        with patch.object(QToolTip, 'showText') as show_error:
+            identifiers = self.submit('identifiers', 'no colon')
+            click(self.dialog.apply_next)
+            self.assertEqual(show_error.call_count, 2)
+            self.assertIn('key:value', show_error.call_args.args[1])
+            self.assertIs(QApplication.focusWidget(), identifiers)
+            self.assertEqual(identifiers.text(), 'no colon')
+            requested.assert_not_called()
+            identifiers.clear()
+
+            tags = self.control('tags', model.RESULT, 'add:tags')
+            tags.setText('draft tag')
+            click(self.dialog.apply_next)
+            self.assertIn('Press Enter', show_error.call_args.args[1])
+            self.assertIs(QApplication.focusWidget(), tags)
+            self.assertEqual(tags.text(), 'draft tag')
+            self.assertNotIn('draft tag', self.dialog.state.value('tags', model.RESULT))
+            requested.assert_not_called()
+        tags.clear()
+        click(self.dialog.apply_next)
+        requested.assert_called_once_with()
+
 
 if __name__ == '__main__':
     app = QApplication.instance() or QApplication([])

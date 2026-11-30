@@ -63,6 +63,8 @@ class MetadataMergeDialog(QDialog):
             self.grid.setCurrentCell(row, self.grid.columnCount() - 1)
             self.grid.editItem(self.grid.currentItem())
             return
+        if self.grid.focus_pending_chip_entry():
+            return
         self.apply_requested.emit()
 
     def _finished(self, result):
