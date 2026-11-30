@@ -62,10 +62,18 @@ def _kwargs(identity, timeout):
                 identifiers=dict(identity.identifiers), timeout=timeout)
 
 
+def safe_patch_plugins():
+    """Apply cached source updates; Calibre's updater thread can mutate the cache mid-iteration."""
+    try:
+        patch_plugins()
+    except Exception:
+        pass
+
+
 def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None):
     if timeout <= 0:
         raise ValueError('timeout must be positive')
-    patch_plugins()
+    safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
     plugins = list(sources) if sources is not None else [
         p for p in metadata_plugins([capability]) if p.is_configured()]

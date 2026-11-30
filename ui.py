@@ -2,7 +2,7 @@ from threading import Event, Thread
 
 from qt.core import QObject, Qt, pyqtSignal
 from calibre.customize.ui import metadata_plugins
-from calibre.ebooks.metadata.sources.update import patch_plugins, update_sources
+from calibre.ebooks.metadata.sources.update import update_sources
 from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name, lang_map
@@ -10,7 +10,7 @@ from calibre.utils.localization import calibre_langcode_to_name, lang_map
 from .dialog import MetadataMergeDialog
 from .apply import apply_plan, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
-from .fetch import fetch_all, fetch_covers
+from .fetch import fetch_all, fetch_covers, safe_patch_plugins
 from .model import Identity, Status, merge_identifiers_for_covers
 
 
@@ -52,7 +52,7 @@ class MetadataMergeAction(InterfaceAction):
         update_sources()
         # Apply cached source updates first: patching replaces plugin instances, so
         # anything enumerated earlier would be stale.
-        patch_plugins()
+        safe_patch_plugins()
         db = self.gui.current_db
         current = read_current(db, ids[0])
         sources = [p for p in metadata_plugins(['identify']) if p.is_configured()]
@@ -85,7 +85,7 @@ class MetadataMergeAction(InterfaceAction):
                 if not abort.is_set():
                     # Patch and enumerate now (not before the metadata phase) so a source
                     # update cached during that phase is the instance that downloads.
-                    patch_plugins()
+                    safe_patch_plugins()
                     cover_sources = [p for p in metadata_plugins(['cover']) if p.is_configured()]
                     identifiers = merge_identifiers_for_covers(current.identifiers,
                                                               [o for o in outcomes if o.status == Status.OK])
