@@ -187,6 +187,13 @@ class FailureTests(unittest.TestCase):
         plugin = self.source('Broken', 'error')
         dialog = self.dialog(fetch.fetch_all(self.identity, timeout=3))
         viewer = self.open_log(dialog, 'metadata', 'Broken')
+        dialog.fetching = True
+        viewer.retry.click()
+        QApplication.processEvents()
+        self.assertEqual(plugin.calls, 1)
+        self.assertFalse(dialog.retrying)
+        self.assertIn('once the initial download has finished', viewer.note.text())
+        dialog.fetch_finished()
         viewer.retry.click()
         wait_until(lambda: not dialog.retrying)
         self.assertEqual(plugin.calls, 2)

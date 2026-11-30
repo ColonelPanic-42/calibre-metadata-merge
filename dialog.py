@@ -31,6 +31,7 @@ class MetadataMergeDialog(QDialog):
         self.retry_covers = Counter()
         self.log_dialogs = {}
         self.source_order = ()  # source names in fetch order, for merge precedence
+        self.fetching = False  # the initial metadata and cover phases are still running
         self.setWindowTitle('Metadata Merge')
         layout = QVBoxLayout(self)
         self.heading = QLabel(f'{self.current.title} — {" & ".join(self.current.authors)}\nBook {book_number} of {book_count}', self)
@@ -127,6 +128,9 @@ class MetadataMergeDialog(QDialog):
         viewer.raise_()
         viewer.activateWindow()
         return viewer
+
+    def fetch_finished(self):
+        self.fetching = False
 
     def can_retry(self, kind, name):
         # Once a source has data, re-running it would replace a column the user may

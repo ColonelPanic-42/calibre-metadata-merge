@@ -23,6 +23,8 @@ class FetchSignals(QObject):
     done = pyqtSignal()
 
 
+FETCHING_MESSAGE = ('Retry is available once the initial download has finished, so that it does not '
+                    'run alongside this source\'s cover download.')
 BUSY_MESSAGE = ('An earlier request to this source is still running in the background (for example a '
                 'timed-out attempt, or its cover download). Try again when it has finished.')
 
@@ -30,6 +32,9 @@ BUSY_MESSAGE = ('An earlier request to this source is still running in the backg
 def start_retry(owner, dialog, kind, name, timeout=60):
     """Re-run one source for an open review on a daemon thread; results arrive by queued signals."""
     if dialog.closed or (kind, name) in dialog.retrying:
+        return
+    if dialog.fetching:
+        dialog.retry_refused(kind, name, FETCHING_MESSAGE)
         return
     if source_busy(name):
         dialog.retry_refused(kind, name, BUSY_MESSAGE)
@@ -110,6 +115,7 @@ class MetadataMergeAction(InterfaceAction):
                                      language_ok=lambda code: code in lang_map())
         dialog.book_id = ids[0]
         dialog.source_order = tuple(p.name for p in sources)
+        dialog.fetching = True
         dialog.db = db
         dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
         dialog.retry_requested.connect(lambda kind, name: start_retry(self, dialog, kind, name))
@@ -119,6 +125,7 @@ class MetadataMergeAction(InterfaceAction):
         signals.cover_started.connect(dialog.start_covers, Qt.ConnectionType.QueuedConnection)
         signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
         signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
+        signals.done.connect(dialog.fetch_finished, Qt.ConnectionType.QueuedConnection)
         signals.done.connect(signals.deleteLater)
         self.dialogs.add(dialog)
         dialog.finished.connect(lambda: self.dialogs.discard(dialog))
