@@ -218,11 +218,13 @@ class CommentsTests(unittest.TestCase):
             self.assertTrue(image.save(os.path.join(cwd, 'bad.png')))
             old = os.getcwd()
             os.chdir(cwd)
-            self.addCleanup(os.chdir, old)
-            viewer = editors.CommentsViewer('Bad', '<p><img src="bad.png"></p>', self.dialog, book)
-            self.addCleanup(viewer.close)
-            viewer.show()
-            viewer.browser.grab()
+            try:  # back before the directory is removed: Windows cannot delete the working directory
+                viewer = editors.CommentsViewer('Bad', '<p><img src="bad.png"></p>', self.dialog, book)
+                self.addCleanup(viewer.close)
+                viewer.show()
+                viewer.browser.grab()
+            finally:
+                os.chdir(old)
             self.assert_book_images(viewer.browser, {}, ('bad.png',))
             self.assertEqual(viewer.browser.blocked_resources, ['bad.png'])
 
