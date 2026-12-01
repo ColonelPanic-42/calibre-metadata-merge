@@ -5,7 +5,9 @@ not third-party code: abandoned work is daemonized and may continue until exit.
 Do not launch overlapping fetches on the same singleton source after a timeout.
 """
 
+from collections import Counter
 import re
+import threading
 import time
 from io import StringIO
 from queue import Empty, Queue
@@ -14,11 +16,40 @@ from threading import Event, Lock, Thread
 from calibre.customize.ui import metadata_plugins
 from calibre.ebooks.metadata.sources.base import create_log
 from calibre.ebooks.metadata.sources.covers import process_result
-from calibre.ebooks.metadata.sources.identify import identify
+from calibre.ebooks.metadata.sources.identify import Worker as IdentifyWorker, identify
 from calibre.ebooks.metadata.sources.update import patch_plugins
 from calibre.utils.imghdr import identify as identify_image
 
-from .model import CoverResult, SourceOutcome, SourceResult, decide_status, is_junk
+from .model import CoverResult, SourceOutcome, SourceResult, Status, decide_status, is_junk
+
+
+_active_lock = Lock()
+_active = Counter()
+
+
+def _acquire(name):
+    with _active_lock:
+        _active[name] += 1
+
+
+def _release(name):
+    with _active_lock:
+        _active[name] -= 1
+        if _active[name] <= 0:
+            del _active[name]
+
+
+def source_busy(name):
+    """True while earlier work for this source is still running, e.g. after a timeout.
+
+    Counts this adapter's operation/download threads and core identify Workers
+    (whose `name` is the plugin name), so a retry never overlaps abandoned work.
+    """
+    with _active_lock:
+        if _active.get(name):
+            return True
+    return any(isinstance(t, IdentifyWorker) and t.is_alive() and t.plugin.name == name
+               for t in threading.enumerate())
 
 
 class _LogBuffer(StringIO):
@@ -108,9 +139,11 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                             failures.append(str(err) or type(err).__name__)
                             log.exception('Source fetch failed')
                         finally:
+                            _release(plugin.name)
                             download_done.set()
 
-                    Thread(target=download, daemon=True).start()
+                    _acquire(plugin.name)
+                    Thread(target=download, name=f'MetadataMerge-cover-download-{plugin.name}', daemon=True).start()
                     while not abandoned.is_set() and (not download_done.is_set() or not queue.empty()):
                         try:
                             raw = queue.get(timeout=0.02)
@@ -141,11 +174,13 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                 failures.append(str(err) or type(err).__name__)
                 log.exception('Source fetch failed')
             finally:
+                _release(plugin.name)
                 done.set()
 
         error = None
         aborted = shared_abort.is_set()
         if not aborted:
+            _acquire(plugin.name)
             Thread(target=work, name=f'MetadataMerge-{capability}-{plugin.name}', daemon=True).start()
             while not done.wait(min(0.02, timeout)):
                 if shared_abort.is_set():
@@ -207,3 +242,23 @@ def fetch_covers(identity, sources=None, abort=None, progress_cb=None, timeout=6
     """
     _, payloads = _fetch(identity, sources, abort, progress_cb, timeout, covers=True, cover_cb=cover_cb)
     return [cover for source_covers in payloads for cover in source_covers]
+
+
+def fetch_source(identity, name, covers=False, abort=None, progress_cb=None, timeout=60, cover_cb=None):
+    """Re-run one source, looked up by name among enabled/configured sources.
+
+    Returns its SourceOutcome (and reports it to progress_cb), with the same
+    semantics as fetch_all / fetch_covers. A source that is no longer enabled
+    yields an error outcome without running anything. Check source_busy first.
+    """
+    safe_patch_plugins()
+    capability = 'cover' if covers else 'identify'
+    plugins = [p for p in metadata_plugins([capability]) if p.name == name and p.is_configured()]
+    if not plugins:
+        outcome = SourceOutcome(name, Status.ERROR, log=f'{name} is no longer an enabled and configured '
+                                f'{capability} source, so it was not retried.\n', error='source not enabled')
+        if progress_cb is not None:
+            progress_cb(outcome)
+        return outcome
+    outcomes, _ = _fetch(identity, plugins[:1], abort, progress_cb, timeout, covers, cover_cb)
+    return outcomes[0]

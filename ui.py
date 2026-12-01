@@ -1,4 +1,5 @@
 from threading import Event, Thread
+import traceback
 
 from qt.core import QObject, Qt, pyqtSignal
 from calibre.customize.ui import metadata_plugins
@@ -10,8 +11,8 @@ from calibre.utils.localization import calibre_langcode_to_name, lang_map
 from .dialog import MetadataMergeDialog
 from .apply import apply_plan, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
-from .fetch import fetch_all, fetch_covers, safe_patch_plugins
-from .model import Identity, Status, merge_identifiers_for_covers
+from .fetch import fetch_all, fetch_covers, fetch_source, safe_patch_plugins, source_busy
+from .model import Identity, SourceOutcome, Status, merge_identifiers_for_covers
 
 
 class FetchSignals(QObject):
@@ -20,6 +21,57 @@ class FetchSignals(QObject):
     cover = pyqtSignal(object)
     cover_outcome = pyqtSignal(object)
     done = pyqtSignal()
+
+
+FETCHING_MESSAGE = ('Retry is available once the initial download has finished, so that it does not '
+                    'run alongside this source\'s cover download.')
+BUSY_MESSAGE = ('An earlier request to this source is still running in the background (for example a '
+                'timed-out attempt, or its cover download). Try again when it has finished.')
+
+
+def start_retry(owner, dialog, kind, name, timeout=60):
+    """Re-run one source for an open review on a daemon thread; results arrive by queued signals."""
+    if dialog.closed or (kind, name) in dialog.retrying:
+        return
+    if dialog.fetching:
+        dialog.retry_refused(kind, name, FETCHING_MESSAGE)
+        return
+    if source_busy(name):
+        dialog.retry_refused(kind, name, BUSY_MESSAGE)
+        return
+    covers = kind == 'cover'
+    current, abort = dialog.current, dialog.abort
+    identifiers = current.identifiers
+    if covers:
+        # Same precedence as the original cover phase: source order, not completion order.
+        order = {n: i for i, n in enumerate(dialog.source_order)}
+        ok = sorted((o for o in dialog.outcomes.values() if o.status == Status.OK),
+                    key=lambda o: order.get(o.source_name, len(order)))
+        identifiers = merge_identifiers_for_covers(identifiers, ok)
+    identity = Identity(current.title, current.authors, identifiers)
+    signals = FetchSignals(owner)
+    if covers:
+        signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
+        signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
+        emit = signals.cover_outcome.emit
+    else:
+        signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
+        emit = signals.outcome.emit
+    signals.done.connect(signals.deleteLater)
+    dialog.retry_started(kind, name)
+
+    def run():
+        try:
+            fetch_source(identity, name, covers=covers, abort=abort, timeout=timeout,
+                         progress_cb=lambda o: emit(o) if not abort.is_set() else None,
+                         cover_cb=(lambda c: signals.cover.emit(c) if not abort.is_set() else None) if covers else None)
+        except Exception as err:
+            if not abort.is_set():
+                emit(SourceOutcome(name, Status.ERROR, log=traceback.format_exc(), error=str(err)[:200] or type(err).__name__))
+        finally:
+            signals.done.emit()
+
+    Thread(target=run, name=f'MetadataMerge-retry-{name}', daemon=True).start()
 
 
 class MetadataMergeAction(InterfaceAction):
@@ -62,14 +114,18 @@ class MetadataMergeAction(InterfaceAction):
                                      current_cover=read_cover(db, ids[0]),
                                      language_ok=lambda code: code in lang_map())
         dialog.book_id = ids[0]
+        dialog.source_order = tuple(p.name for p in sources)
+        dialog.fetching = True
         dialog.db = db
         dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
+        dialog.retry_requested.connect(lambda kind, name: start_retry(self, dialog, kind, name))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         signals = FetchSignals(self)
         signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
         signals.cover_started.connect(dialog.start_covers, Qt.ConnectionType.QueuedConnection)
         signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
         signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
+        signals.done.connect(dialog.fetch_finished, Qt.ConnectionType.QueuedConnection)
         signals.done.connect(signals.deleteLater)
         self.dialogs.add(dialog)
         dialog.finished.connect(lambda: self.dialogs.discard(dialog))

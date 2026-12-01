@@ -16,11 +16,11 @@ textutil.py     pure: html to text, previews, value normalisation
 applyplan.py    pure: diff Current vs Result into a list of field writes
 apply.py        adapter: execute a plan via db.new_api
 dialog.py       main dialog
-grid.py         grid widget, cells, chips
+grid.py         grid widget, cells, tag/identifier chips
 mergecells.py   merge-row controls
 coverstrip.py   horizontal single-selection cover previews
 editors.py      comments editor panel
-logview.py      per-source log dialog
+logview.py      failure chip row and per-source log dialog
 tests/          pytest for pure modules; calibre-debug tests for adapters and GUI
 build.py        zips the plugin
 docs/PLAN.md, docs/SPIKE.md
@@ -81,7 +81,7 @@ Acceptance: tests pass; the user can apply a result to a real book in the GUI (m
 
 - Cover strip below the grid: Current plus one thumbnail per fetched cover, labelled with source and pixel size. Click to select. Default is Current. Selected cover is applied with the rest.
 - After all metadata outcomes finish, the same background worker merges identifiers from **ok** outcomes into Current (without overriding existing keys), then fetches enabled/configured cover sources. Cover downloads have independent abort events and the shared caller abort. `fetch_covers(..., cover_cb=...)` streams each validated `CoverResult` before its source finishes; `progress_cb` still reports per-source outcomes/logs. Validation has a separate log so invalid-image tracebacks do not count as plugin failures. A daemon downloader lets validation stream while the supervisor still bounds hung downloads/validation. No new callbacks after timeout/abort; already streamed valid covers remain selectable, although timed-out/aborted partials are omitted from the aggregate return value.
-- GUI delivery is explicitly queued through `FetchSignals.cover_started`, `.cover`, `.cover_outcome`; widgets and display decoding run only on the GUI thread. The status reports completed cover sources and received cover count; empty/error cover outcomes appear in the chip label. Closing aborts both phases and skips covers if metadata was cancelled.
+- GUI delivery is explicitly queued through `FetchSignals.cover_started`, `.cover`, `.cover_outcome`; widgets and display decoding run only on the GUI thread. The status reports completed cover sources and received cover count; empty/error cover outcomes appear in the chip row (M7). Closing aborts both phases and skips covers if metadata was cancelled.
 - Current cover uses verified `db.new_api.cover(book_id)` (`db/cache.py:1573–1615`), returning bytes or None without creating a temporary cover path. `get_metadata(book_id, get_cover=True, cover_as_data=True)` is also valid (`cache.py:1503–1537`), but a separate bytes read avoids adding covers to metadata SourceResult. A missing Current cover shows a No cover tile.
 - `coverstrip.py` decodes each image when added, keeps only an aspect-preserving <=150px thumbnail for display, and never replaces the original CoverResult bytes with thumbnail data. Single selection updates pure `ResultState.selected_cover` (None = Current). `plan_writes(..., selected_cover=...)` appends `Write('cover', exact_bytes)` only for a non-current selection; selecting Current means leave the existing cover untouched, not remove it.
 - API correction found during real-GUI verification: `sources/covers.py:88–105` measures format/dimensions **before** `save_cover_data_to` converts to JPEG and applies `tweaks['maximum_cover_size']` (`utils/img.py:296–390`). Its tuple can therefore misdescribe its own returned bytes. The adapter re-reads processed headers with verified `calibre.utils.imghdr.identify(data)` (`utils/imghdr.py:42–51`), so CoverResult/strip dimensions and format describe the actual payload. Fixture dimensions below are original download resolutions; for example the isolated profile's `(1650, 2200)` maximum makes Goodreads 1500×2400 become 1375×2200 before display/apply. This is Calibre validation processing, not thumbnail scaling.
@@ -119,6 +119,11 @@ Acceptance: preview and badge logic tested in pure code with the fixture comment
 
 Acceptance: with fake failing sources, chips appear and the log dialog shows the captured log and traceback; retry works.
 
+Implementation notes (verified against v9.18.0):
+- `create_log(ostream)` in `sources/base.py` returns a `ThreadSafeLog` whose output is plain text, and core identify's `Worker.run()` (`identify.py`) records plugin exceptions with `log.exception('Plugin', name, 'failed')`, so the traceback is already in each per-source snapshot. The plugin does not use Calibre's `HTMLStream`; `textutil.log_html` escapes the plain snapshot into a `<pre>` block (fetched text is never interpreted) with tracebacks and source banners in bold. It is shown in the same `OfflineBrowser` as the M6 preview, so no resource is ever loaded. Calibre's own `LogViewer` (`gui2/metadata/single_download.py`) has the same shape: a `QTextBrowser` with a copy button.
+- The chip row (`logview.FailureChips`) groups failed metadata/cover sources (error or aborted, labelled with the short reason) above a quieter "No results" row (empty, or ok with only junk). Pure classification is `model.failure_chips`.
+- Retry (`fetch.fetch_source`) looks the source up again among enabled/configured sources and runs it alone through the same code path as `fetch_all`/`fetch_covers`; a cover retry reuses the identifiers merged from ok metadata outcomes. Results come back by queued signals into the existing `add_outcome`/`add_cover_outcome`, which replace that source's outcome, so a retry that now returns data adds its column (or covers). A source whose earlier work is still alive, such as an abandoned timed-out thread (core identify `Worker` threads included), is refused with a note rather than run twice concurrently. Retry waits until the initial metadata and cover phases have finished (so a metadata retry never overlaps that source's automatic cover download), and is disabled once a source has data (a column, or an ok cover download), because re-running it would replace a column the user may have picked from or duplicate covers. A cover retry merges identifiers from ok outcomes in source order, as the original cover phase does. Closing the review aborts a pending retry.
+
 ### M8: multiple books, config, packaging
 
 - Multi-book: queue of selected books with Previous/Next. While the user reviews book N, fetch for book N+1 in the background (bounded concurrency). Closing the dialog aborts all pending fetches cleanly.
@@ -147,7 +152,7 @@ These are from memory. Confirm each before use.
 - Reference UI code: `calibre/gui2/metadata/diff.py` (CompareSingle and CompareMany; reference only, they are built for exactly two Metadata objects), `calibre/gui2/metadata/single_download.py`, `calibre/gui2/comments_editor.py`.
 - Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. M2 verifies `get_metadata(book_id)` (`db/cache.py:1503`) returns library rating on **0–10**, timezone-aware pubdate and series index defaulting to **1.0** when named (`cache.py:474–507`); `apply.read_current` converts rating to model stars. Selected ids via `gui.library_view.get_selected_ids()` (`gui2/library/views.py:1676`); refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Merge identifiers in Result before writing; the database replaces the dict with what is passed (see M5). Languages are stored as ISO 639-2 codes, not display names; display with `calibre.utils.localization.calibre_langcode_to_name(code)`.
 - GUI fetching: `ebooks.metadata.sources.update.update_sources()` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. It is safe to call before starting the fetch thread without blocking the GUI on the network. M1's `patch_plugins()` applies cached patches, separately from this updater.
-- Logging: `calibre.utils.logging` (thread-safe log and HTML stream) for per-source logs.
+- Logging: per-source `ThreadSafeLog` from `sources.base.create_log` captured as plain text; rendered as escaped HTML by the plugin (M7), not via `HTMLStream`.
 - Threads: Python threads for fetching, results to the GUI by Qt signals only.
 
 ## Field rules

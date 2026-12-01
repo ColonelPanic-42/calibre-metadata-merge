@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 from threading import Event, Thread
 from types import SimpleNamespace
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -157,7 +158,7 @@ class CoversTests(unittest.TestCase):
             phase_complete.set()
             return [self.cover]
 
-        plugin = SimpleNamespace(is_configured=lambda: True)
+        plugin = SimpleNamespace(name='Stub', is_configured=lambda: True)
         with patch.object(ui, 'read_current', return_value=self.current), \
                 patch.object(ui, 'read_cover', return_value=None), \
                 patch.object(ui, 'update_sources'), \
@@ -166,6 +167,7 @@ class CoversTests(unittest.TestCase):
                 patch.object(ui, 'fetch_covers', side_effect=covers) as fetch_cover, \
                 patch.object(ui, 'MetadataMergeDialog', ObservedDialog):
             ui.MetadataMergeAction.show_dialog(action)
+            self.assertTrue(next(iter(action.dialogs)).fetching)
             self.assertTrue(phase_complete.wait(2))
             QApplication.processEvents()
             QApplication.processEvents()
@@ -181,6 +183,10 @@ class CoversTests(unittest.TestCase):
                 self.assertEqual(dialog.covers.count(), 2)
                 self.assertIn('Finished covers: 1 of 1', dialog.status.text())
                 self.assertIsNone(dialog.state.selected_cover)
+            deadline = time.monotonic() + 2
+            while dialog.fetching and time.monotonic() < deadline:
+                QApplication.processEvents()
+            self.assertFalse(dialog.fetching, 'the done signal did not unlock retries')
             dialog.close()
             QApplication.processEvents()
 
