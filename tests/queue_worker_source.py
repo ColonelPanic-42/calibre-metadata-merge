@@ -5,6 +5,7 @@ import subprocess
 import time
 
 from calibre.customize import ui
+from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.sources.base import Source
 from calibre.utils.ipc.simple_worker import start_pipe_worker
 from calibre_plugins.calibre_metadata_merge import fetch_worker
@@ -32,3 +33,29 @@ def register(request_dir, test_dir):
 
     fetch_worker.update_sources = lambda: None
     ui._initialized_plugins.append(FixtureSource(None))
+
+
+def register_cached_source(request_dir):
+    with (request_dir / 'request').open('rb') as stream:
+        kind, *_ = pickle.load(stream)
+
+    class CachedSource(Source):
+        name = 'M8 fixture'
+        capabilities = frozenset({'identify', 'cover'})
+
+        def identify(self, log, result_queue, abort, title=None, authors=None, **kwargs):
+            self.cache_identifier_to_cover_url('shared-id', title)
+            metadata = Metadata(title, authors)
+            metadata.set_identifier('fixture', 'shared-id')
+            result_queue.put(metadata)
+
+        def download_cover(self, log, result_queue, abort, title=None, identifiers=None, **kwargs):
+            cached = self.cached_identifier_to_cover_url(identifiers.get('fixture'))
+            if cached != title:
+                raise ValueError(f'Wrong cache for {title}: {cached}')
+            log(f'Reused cache for {cached}')
+            if kind == 'cover':
+                raise ValueError('Fixture cover failed; retry it')
+
+    fetch_worker.update_sources = lambda: None
+    ui._initialized_plugins.append(CachedSource(None))

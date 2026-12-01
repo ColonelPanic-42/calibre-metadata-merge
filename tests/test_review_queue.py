@@ -187,6 +187,27 @@ class ReviewQueueTests(unittest.TestCase):
             for invalid_session in (None, 0, 10, 11):
                 self.assertEqual(worker_process.posix_worker_groups(invalid_session), set())
 
+    def test_caches_are_reused_by_cover_and_retry_workers_for_the_same_book(self):
+        fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
+        bootstrap = ('import runpy\n'
+                     f'runpy.run_path({str(fixture)!r})["register_cached_source"](d)\n'
+                     'run(d)')
+        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'enabled_sources', return_value=CAPABILITIES['identify']):
+            queue = self.show()
+            wait_until(lambda: not self.page.fetching and not queue.pages[1].fetching)
+            for index in (0, 1):
+                page = queue.pages[index]
+                outcome = page.cover_outcomes[SOURCE]
+                self.assertIn(f'Reused cache for Book {index + 1}', outcome.log)
+                self.assertIn('Fixture cover failed; retry it', outcome.log)
+            self.page.show_log('cover', SOURCE).retry.click()
+            wait_until(lambda: ('cover', SOURCE) not in self.page.retrying)
+            outcome = self.page.cover_outcomes[SOURCE]
+            self.assertEqual(outcome.status, model.Status.EMPTY, outcome.log)
+            self.assertIn('Reused cache for Book 1', outcome.log)
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()

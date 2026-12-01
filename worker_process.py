@@ -135,7 +135,7 @@ class WorkerProcess:
             self.job = None
 
 
-def fetch_in_worker(kind, identity, names, timeouts, abort, outcome_cb, cover_cb=None, refresh_sources=False):
+def fetch_in_worker(kind, identity, names, timeouts, abort, outcome_cb, cover_cb=None, refresh_sources=False, caches=None):
     if not names or abort.is_set():
         return
     with TemporaryDirectory(prefix='metadata-merge-') as path:
@@ -144,7 +144,7 @@ def fetch_in_worker(kind, identity, names, timeouts, abort, outcome_cb, cover_cb
             worker = WorkerProcess(WORKER, directory, output)
             try:
                 with (directory / 'request.tmp').open('wb') as stream:
-                    pickle.dump((kind, identity, names, timeouts, refresh_sources), stream)
+                    pickle.dump((kind, identity, names, timeouts, refresh_sources, caches or {}), stream)
                 (directory / 'request.tmp').replace(directory / 'request')
                 deadline = time.monotonic() + 20 + max(timeouts.get(name, DEFAULT_TIMEOUT) for name in names)
                 index = 0
@@ -156,7 +156,7 @@ def fetch_in_worker(kind, identity, names, timeouts, abort, outcome_cb, cover_cb
                         event.unlink()
                         index += 1
                         if event_kind == 'done':
-                            return
+                            return value
                         if event_kind == 'error':
                             raise WorkerError(value)
                         if event_kind == 'outcome':

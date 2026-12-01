@@ -113,9 +113,10 @@ class ReviewQueue(QObject):
         dialog.fetching = True
         dialog.db = self.db
         dialog.review_queue = self
+        fetch = partial(self.fetch, caches={})
         dialog.apply_requested.connect(lambda: self.action.apply_review(dialog, self.db, book_id))
         dialog.retry_requested.connect(lambda kind, name: start_retry(
-            self, dialog, kind, name, submit=self.executor.submit, worker=self.fetch))
+            self, dialog, kind, name, submit=self.executor.submit, worker=fetch))
         dialog.navigate.connect(lambda offset: self.show(self.position + offset))
         dialog.finished.connect(self.close)
         signals = FetchSignals(self)
@@ -126,14 +127,16 @@ class ReviewQueue(QObject):
         signals.done.connect(dialog.fetch_finished, Qt.ConnectionType.QueuedConnection)
         signals.done.connect(signals.deleteLater)
         self.pages[index] = dialog
-        self.executor.submit(self.download, current, signals, abort, index == 0)
+        self.executor.submit(self.download, current, signals, abort, index == 0, fetch)
         return dialog
 
-    def fetch(self, kind, identity, names, abort, outcome_cb, cover_cb=None, refresh_sources=False):
-        self.worker(kind, identity, names, abort=abort, outcome_cb=outcome_cb,
-                    cover_cb=cover_cb, refresh_sources=refresh_sources)
+    def fetch(self, kind, identity, names, abort, outcome_cb, cover_cb=None, refresh_sources=False, *, caches):
+        updated = self.worker(kind, identity, names, abort=abort, outcome_cb=outcome_cb,
+                              cover_cb=cover_cb, refresh_sources=refresh_sources, caches=caches.copy())
+        if updated and not abort.is_set():
+            caches.update(updated)
 
-    def download(self, current, signals, abort, refresh_sources):
+    def download(self, current, signals, abort, refresh_sources, fetch):
         identifiers = current.identifiers
         try:
             for kind, emit in (('identify', signals.outcome.emit), ('cover', signals.cover_outcome.emit)):
@@ -151,9 +154,8 @@ class ReviewQueue(QObject):
                     signals.cover_started.emit(len(names))
                 identity = Identity(current.title, current.authors, identifiers)
                 try:
-                    self.fetch(kind, identity, names, abort, outcome,
-                               signals.cover.emit if kind == 'cover' else None,
-                               refresh_sources=refresh_sources and kind == 'identify')
+                    fetch(kind, identity, names, abort, outcome, signals.cover.emit if kind == 'cover' else None,
+                          refresh_sources=refresh_sources and kind == 'identify')
                 except Exception:
                     detail = traceback.format_exc()
                     for name in names:

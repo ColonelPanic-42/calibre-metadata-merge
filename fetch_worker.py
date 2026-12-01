@@ -3,6 +3,7 @@ import traceback
 from pathlib import Path
 from threading import Lock
 
+from calibre.ebooks.metadata.sources.base import dump_caches, load_caches
 from calibre.ebooks.metadata.sources.update import update_sources
 
 from .config import enabled_sources
@@ -21,7 +22,7 @@ class WorkerAbort:
 def run(directory):
     directory = Path(directory)
     with (directory / 'request').open('rb') as stream:
-        kind, identity, names, timeouts, refresh_sources = pickle.load(stream)
+        kind, identity, names, timeouts, refresh_sources, caches = pickle.load(stream)
     index = 0
     lock = Lock()
     abort = WorkerAbort(directory)
@@ -41,17 +42,20 @@ def run(directory):
     def cover(value):
         publish('cover', value)
 
+    updated_caches = None
     try:
         if abort.is_set():
             return
         if refresh_sources:
             update_sources()
+        safe_patch_plugins()
+        if caches:
+            load_caches(caches)
         if kind.startswith('retry-'):
             name, = names
             fetch_source(identity, name, covers=kind == 'retry-cover', abort=abort,
                          progress_cb=outcome, cover_cb=cover, timeout=timeouts)
         else:
-            safe_patch_plugins()
             sources = [p for p in enabled_sources(kind) if p.name in names]
             available = {p.name for p in sources}
             for name in names:
@@ -62,7 +66,9 @@ def run(directory):
                 fetch_all(identity, sources, abort=abort, progress_cb=outcome, timeout=timeouts)
             else:
                 fetch_covers(identity, sources, abort=abort, progress_cb=outcome, cover_cb=cover, timeout=timeouts)
+        if kind in ('identify', 'retry-identify') and not abort.is_set():
+            updated_caches = {name: cache for name, cache in dump_caches().items() if name in names}
     except Exception:
         publish('error', traceback.format_exc())
     finally:
-        publish('done', None)
+        publish('done', updated_caches)
