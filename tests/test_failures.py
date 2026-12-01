@@ -56,6 +56,11 @@ class FlakySource(Source):
             result_queue.put(mi)
 
     def download_cover(self, log, result_queue, abort, **kwargs):
+        if self.behavior == 'partial':
+            self.calls += 1
+            result_queue.put((self, Canvas(60, 90, '#ff0000').export(fmt='JPEG')))
+            time.sleep(0.2)  # let the streamed cover be delivered before failing
+            raise ValueError('HTTP Error 500: Internal Server Error')
         if self.act():
             result_queue.put((self, Canvas(60, 90, '#00ff00').export(fmt='JPEG')))
 
@@ -247,6 +252,24 @@ class FailureTests(unittest.TestCase):
             dialog.request_retry('cover', 'Covers')
             wait_until(lambda: not dialog.retrying)
         self.assertEqual(seen, [({'isbn': '1111111111'}, 'Covers', True)])
+
+    def test_cover_retry_after_partial_download_adds_no_duplicate(self):
+        plugin = self.source('Partial', 'partial')
+        dialog = self.dialog()
+        dialog.start_covers(1)
+        streamed, finished = [], []
+        fetch.fetch_covers(self.identity, timeout=3, progress_cb=finished.append, cover_cb=streamed.append)
+        for cover in streamed:
+            dialog.add_cover(cover)
+        for outcome in finished:
+            dialog.add_cover_outcome(outcome)
+        self.assertEqual((len(streamed), dialog.covers.count()), (1, 2))
+        viewer = self.open_log(dialog, 'cover', 'Partial')
+        self.assertTrue(viewer.retry.isEnabled())
+        viewer.retry.click()
+        wait_until(lambda: not dialog.retrying)
+        self.assertEqual((plugin.calls, dialog.covers.count()), (2, 2))
+        self.assertIn('0 new cover(s)', viewer.note.text())
 
     def test_busy_source_refuses_retry_until_abandoned_work_stops(self):
         plugin = self.source('Hung', 'hang')

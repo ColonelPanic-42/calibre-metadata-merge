@@ -1,4 +1,5 @@
 from collections import Counter
+from hashlib import sha256
 from threading import Event
 
 from qt.core import QAbstractItemDelegate, QDialog, QDialogButtonBox, QLabel, QVBoxLayout, Qt, pyqtSignal
@@ -29,6 +30,7 @@ class MetadataMergeDialog(QDialog):
         self.cover_total = None
         self.retrying = set()
         self.retry_covers = Counter()
+        self.cover_keys = set()  # (source, image digest): a retry must not add a cover twice
         self.log_dialogs = {}
         self.source_order = ()  # source names in fetch order, for merge precedence
         self.fetching = False  # the initial metadata and cover phases are still running
@@ -100,7 +102,14 @@ class MetadataMergeDialog(QDialog):
 
     def add_cover(self, cover):
         if not self.closed:
-            if self.covers.add_cover(cover) and ('cover', cover.source_name) in self.retrying:
+            key = (cover.source_name, sha256(cover.data).digest())
+            if key in self.cover_keys:
+                return
+            if self.covers.add_cover(cover):
+                self.cover_keys.add(key)
+            else:
+                return
+            if ('cover', cover.source_name) in self.retrying:
                 self.retry_covers[cover.source_name] += 1
             self.update_status()
 
