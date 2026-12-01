@@ -1,9 +1,11 @@
 """M6 comments preview, viewer and editor. Run using calibre-debug -e with an isolated config and offscreen Qt."""
 
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -135,6 +137,76 @@ class CommentsTests(unittest.TestCase):
         self.assertEqual(shown, ['Image not loaded'])
         self.assertEqual(widget.html, before)
         self.assertIn('width="50"', before)
+
+    def book_images(self):
+        book = adapter.book_folder(self.db, self.book_id)
+        self.assertEqual(book, os.path.join(self.db.new_api.backend.library_path,
+                                            self.db.new_api.field_for('path', self.book_id).replace('/', os.sep)))
+        os.makedirs(book, exist_ok=True)
+        for path, size in ((Path(book, 'art.png'), (7, 5)), (Path(book, 'sub', 'deep.png'), (6, 4)),
+                           (Path(book).parent / 'outside.png', (9, 9))):
+            path.parent.mkdir(exist_ok=True)
+            image = QImage(*size, QImage.Format.Format_RGB32)
+            image.fill(0xff0000)
+            self.assertTrue(image.save(str(path)))
+        os.symlink(Path(book).parent / 'outside.png', Path(book, 'escape.png'))
+        os.symlink(Path(book).parent, Path(book, 'up'))
+        loaded = {'art.png': (7, 5), 'sub/deep.png': (6, 4), 'sub/../art.png': (7, 5),
+                  QUrl.fromLocalFile(str(Path(book, 'art.png'))).toString(): (7, 5)}
+        blocked = ('../outside.png', 'sub/../../outside.png', 'escape.png', 'up/outside.png',
+                   QUrl.fromLocalFile(str(Path(book).parent / 'outside.png')).toString(),
+                   'file://server/share/art.png', '//server/share/art.png', '\\\\server\\share\\art.png',
+                   'https://example.invalid/art.png', 'missing.png')
+        html = '<p>x' + ''.join(f'<img src="{url}">' for url in (*loaded, *blocked)) + '</p>'
+        return book, html, loaded, blocked
+
+    def assert_book_images(self, widget, loaded, blocked):
+        for url, size in [*loaded.items(), *((u, editors.PLACEHOLDER_SIZE) for u in blocked)]:
+            data = widget.document().resource(QTextDocument.ResourceType.ImageResource, QUrl(url))
+            image = data.toImage() if hasattr(data, 'toImage') else QImage.fromData(data)
+            self.assertEqual((image.width(), image.height()), size, url)
+
+    def test_viewer_and_editor_load_only_book_folder_images(self):
+        book, html, loaded, blocked = self.book_images()
+        viewer = editors.CommentsViewer('Goodreads comments', html, self.dialog, book)
+        self.addCleanup(viewer.close)
+        viewer.show()
+        viewer.browser.grab()
+        self.assert_book_images(viewer.browser, loaded, blocked)
+        editor = editors.CommentsEditorDialog(html, self.dialog, book)
+        self.addCleanup(editor.deleteLater)
+        self.assert_book_images(editor.editor.editor, loaded, blocked)
+        self.assertIsNone(editor.changed_value())
+        self.assertEqual(editor.editor.html.count('<img'), len(loaded) + len(blocked))
+        other = editors.CommentsViewer('No folder', html, self.dialog)
+        self.addCleanup(other.close)
+        self.assert_book_images(other.browser, {}, (*loaded, *blocked))
+
+    def test_blocked_paths_never_touch_the_filesystem(self):
+        book = adapter.book_folder(self.db, self.book_id)
+        def forbidden(*args, **kw):
+            raise AssertionError(args)
+        with mock.patch('os.path.realpath', forbidden), mock.patch('os.path.isfile', forbidden), \
+                mock.patch('os.path.getsize', forbidden), mock.patch('builtins.open', forbidden):
+            for url in ('file://server/share/x.png', '//server/share/x.png', '\\\\server\\share\\x.png',
+                        'https://example.invalid/x.png', 'smb://server/x.png', '../x.png', '/etc/passwd'):
+                self.assertIsNone(editors.book_image(QTextDocument.ResourceType.ImageResource, QUrl(url), book), url)
+            self.assertIsNone(editors.book_image(QTextDocument.ResourceType.StyleSheetResource, QUrl('a.css'), book))
+
+    def test_change_size_works_for_book_folder_images(self):
+        book, _, _, _ = self.book_images()
+        dialog = editors.CommentsEditorDialog('<p>x<img src="art.png" width="50" height="40"></p>', self.dialog, book)
+        self.addCleanup(dialog.deleteLater)
+        widget = dialog.editor.editor
+        position = widget.first_image_replacement_char_position_for('art.png')
+        shown, stock = [], []
+        with mock.patch.object(editors, 'info_dialog', lambda *args, **kw: shown.append(args[1])), \
+                mock.patch.object(editors.EditorWidget, 'resize_image_at', lambda self, pos: stock.append(pos)):
+            widget.resize_image_at(position)
+            self.assertEqual((shown, stock), ([], [position]))
+            dialog.editor.html = '<p>x<img src="https://example.invalid/art.png"></p>'
+            widget.resize_image_at(widget.first_image_replacement_char_position_for('https://example.invalid/art.png'))
+            self.assertEqual((shown, stock), (['Image not loaded'], [position]))
 
     def test_preview_lines_keep_text_after_emoji(self):
         text = ' '.join(['\U0001F916 robot word'] * 30)

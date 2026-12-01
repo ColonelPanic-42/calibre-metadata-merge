@@ -1,22 +1,27 @@
 """Comments viewer and editor. Adapter module: imports Calibre's GUI."""
 
+import os
+
 from qt.core import (
     QBuffer, QByteArray, QColor, QDialog, QDialogButtonBox, QIcon, QImage, QIODevice, QLabel, QPainter, QPen,
-    QPlainTextEdit, QRectF, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
+    QPlainTextEdit, QRectF, QTabWidget, QTextBrowser, QTextDocument, QUrl, QVBoxLayout, Qt,
 )
 from calibre.gui2 import info_dialog
 from calibre.gui2.comments_editor import Editor, EditorWidget
 from calibre.library.comments import comments_to_html
 
 from .merge import comment_fragment
+from .resources import book_image_path, inside
 from .textutil import has_markup
 
 
-# Fetched comments can name remote, network-share or local paths, so no
-# resource is loaded. Every image is drawn as this placeholder instead; returning
-# None would let QTextDocument read local files and network shares itself.
+# Fetched comments can name remote, network-share or local paths, so only images
+# inside the book's own folder are loaded (see resources.py). Every other resource
+# is drawn as this placeholder; returning None would let QTextDocument read local
+# files and network shares itself.
 PLACEHOLDER_SIZE = (140, 96)
-PLACEHOLDER_TEXT = 'Image not loaded'
+PLACEHOLDER_TEXT = '[image]\nnot loaded'
+MAX_IMAGE_BYTES = 32 * 1024 * 1024
 _placeholder = None
 
 
@@ -52,22 +57,52 @@ def blocked_resource():
     return QByteArray(placeholder_png())
 
 
-class OfflineBrowser(QTextBrowser):
-    """Read-only rendered HTML that never loads images, stylesheets or links."""
+def book_image(kind, url, book_dir):
+    """Image bytes for `url` if it is a file inside `book_dir`, else None.
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setOpenLinks(False)
-        self.setOpenExternalLinks(False)
-        self.blocked_resources = []
+    The lexical check runs first, so a blocked path is never resolved or opened."""
+    if kind != QTextDocument.ResourceType.ImageResource:
+        return None
+    path = book_image_path(bytes(url.toEncoded()).decode('ascii', 'replace'), book_dir)
+    if path is None:
+        return None
+    try:
+        real, folder = os.path.realpath(path), os.path.realpath(book_dir)
+        if not inside(real, folder) or not os.path.isfile(real) or os.path.getsize(real) > MAX_IMAGE_BYTES:
+            return None
+        with open(real, 'rb') as f:
+            return f.read()
+    except (OSError, ValueError):
+        return None
+
+
+class BookImages:
+    """loadResource for comment widgets: book-folder images, a placeholder for everything else."""
+
+    book_dir = None
 
     def loadResource(self, kind, url):
-        self.blocked_resources.append(url.toString())
-        return blocked_resource()
+        data = book_image(kind, url, self.book_dir)
+        if data is None:
+            self.blocked_resources.append(url.toString())
+            return blocked_resource()
+        self.loaded_resources.append(url.toString())
+        return QByteArray(data)
+
+
+class OfflineBrowser(BookImages, QTextBrowser):
+    """Read-only rendered HTML: loads only book-folder images, never stylesheets or links."""
+
+    def __init__(self, parent=None, book_dir=None):
+        super().__init__(parent)
+        self.book_dir = book_dir
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.blocked_resources, self.loaded_resources = [], []
 
 
 class CommentsViewer(QDialog):
-    def __init__(self, title, text, parent=None):
+    def __init__(self, title, text, parent=None, book_dir=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -77,7 +112,7 @@ class CommentsViewer(QDialog):
         note.setWordWrap(True)
         layout.addWidget(note)
         self.tabs = QTabWidget(self)
-        self.browser = OfflineBrowser(self.tabs)
+        self.browser = OfflineBrowser(self.tabs, book_dir)
         self.browser.setObjectName('comments:rendered')
         self.browser.setHtml(comment_fragment(text or ''))
         self.source = QPlainTextEdit(text or '', self.tabs)
@@ -92,17 +127,25 @@ class CommentsViewer(QDialog):
         self.resize(620, 440)
 
 
-class OfflineEditorWidget(EditorWidget):
-    """Calibre's editor widget without resource loading: fetched comments may name
-    remote, network-share or arbitrary local paths. Image tags are kept, drawn as a placeholder."""
+class OfflineEditorWidget(BookImages, EditorWidget):
+    """Calibre's editor widget loading only book-folder images: fetched comments may name
+    remote, network-share or arbitrary local paths. Other image tags are kept, drawn as a placeholder."""
 
-    def loadResource(self, kind, name):
-        return blocked_resource()
+    def __init__(self, *args, **kwargs):
+        self.blocked_resources, self.loaded_resources = [], []
+        super().__init__(*args, **kwargs)
 
     def resize_image_at(self, cursor_pos):
+        c = self.textCursor()
+        c.setPosition(cursor_pos)
+        fmt = c.charFormat()  # the image just before the position the context menu passes
+        if fmt.isImageFormat() and book_image(QTextDocument.ResourceType.ImageResource,
+                                              QUrl(fmt.toImageFormat().name()), self.book_dir) is not None:
+            return super().resize_image_at(cursor_pos)
         # Calibre's resize fits the loaded image's own size; the placeholder's would be wrong.
-        info_dialog(self, 'Image not loaded', 'Images in comments are not loaded here, so their size '
-                    'cannot be changed with this action. Set width and height in the HTML source tab instead.',
+        info_dialog(self, 'Image not loaded', 'Only images in the book\'s own folder are loaded here, so '
+                    'this image\'s size cannot be changed with this action. Set width and height in the HTML '
+                    'source tab instead.',
                     show=True)
 
 
@@ -117,11 +160,12 @@ class CommentsEditorDialog(QDialog):
     untouched round trip keeps the original string exactly.
     """
 
-    def __init__(self, text, parent=None):
+    def __init__(self, text, parent=None, book_dir=None):
         super().__init__(parent)
         self.setWindowTitle('Edit Result comments')
         layout = QVBoxLayout(self)
         self.editor = OfflineEditor(self)
+        self.editor.editor.book_dir = book_dir
         # Same conversion as gui2/metadata/basic_widgets.py CommentsEdit.current_val.
         self.editor.html = comments_to_html(text) if text and text.strip() else ''
         self.origin = self.editor.html
