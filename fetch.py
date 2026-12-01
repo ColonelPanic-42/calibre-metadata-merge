@@ -137,13 +137,17 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
         raise ValueError('timeout must be positive')
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = list(sources) if sources is not None else [
-        p for p in select_sources(capability).values() if not isinstance(p, SourceOutcome)]
+    selected = list(sources) if sources is not None else list(select_sources(capability).values())
     shared_abort = abort if abort is not None else Event()
-    outcomes = [None] * len(plugins)
-    payloads = [[] for _ in plugins]
+    outcomes = [None] * len(selected)
+    payloads = [[] for _ in selected]
 
     def supervise(index, plugin):
+        if isinstance(plugin, SourceOutcome):
+            outcomes[index] = plugin
+            if progress_cb is not None:
+                progress_cb(plugin)
+            return
         source_timeout = timeout.get(plugin.name, 60) if isinstance(timeout, Mapping) else timeout
         started = time.monotonic()
         source_abort, done = Event(), Event()
@@ -243,7 +247,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
             progress_cb(outcome)
 
     threads = [Thread(target=supervise, args=(i, p), daemon=True)
-               for i, p in enumerate(plugins)]
+               for i, p in enumerate(selected)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -255,8 +259,9 @@ def fetch_all(identity, sources=None, abort=None, progress_cb=None, timeout=60):
     """Return source-ordered outcomes, with isolated abort events and text logs.
 
     Explicit sources are plugin objects; core still filters disabled/unconfigured
-    sources. Defaults are enabled/configured sources. Callback order is completion
-    order, not source order. Core normalization (including rating rounding) applies.
+    sources. Defaults are enabled/configured sources, plus error outcomes for
+    sources whose configuration check raised. Callback order is completion order,
+    not source order. Core normalization (including rating rounding) applies.
     """
     return _fetch(identity, sources, abort, progress_cb, timeout, covers=False)[0]
 

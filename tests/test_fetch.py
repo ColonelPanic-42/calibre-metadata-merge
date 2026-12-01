@@ -141,6 +141,23 @@ class FetchTests(unittest.TestCase):
         fetch.patch_plugins.assert_called_once()
         self.assertEqual([o.status for o in outcomes], ['ok'])
 
+    def test_implicit_sources_report_configuration_errors(self):
+        broken = self.source('broken configuration')
+        healthy = self.source('healthy')
+        with patch.object(broken, 'is_configured', side_effect=ValueError('malformed settings')):
+            progress = []
+            outcomes = fetch.fetch_all(self.identity, progress_cb=progress.append)
+            self.assertEqual([(o.source_name, o.status) for o in outcomes],
+                             [(broken.name, 'error'), (healthy.name, 'ok')])
+            self.assertEqual(outcomes[0].error, 'malformed settings')
+            self.assertIn('ValueError: malformed settings', outcomes[0].log)
+            self.assertCountEqual(progress, outcomes)
+
+            progress.clear()
+            covers = fetch.fetch_covers(self.identity, progress_cb=progress.append)
+            self.assertEqual([cover.source_name for cover in covers], [healthy.name])
+            self.assertEqual(next(o for o in progress if o.source_name == broken.name).error, 'malformed settings')
+
     def test_core_success_empty_error_junk_and_progress(self):
         for behavior in ('ok', 'empty', 'error', 'junk'):
             self.source(behavior, behavior)
