@@ -16,7 +16,7 @@ export PATH="$HOME/opt/calibre:$PATH"
 
 # Development dependency only; no runtime third-party dependency is added.
 python3 -m pip install --user pytest
-TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py tests/test_failure_text.py tests/test_resources.py
+TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py tests/test_failure_text.py tests/test_resources.py tests/test_build.py
 calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
@@ -27,16 +27,20 @@ TZ=Australia/Brisbane calibre-debug -e tests/test_merge_grid.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_comments.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_failures.py
 
+# The queue suite exercises the installed plugin and its worker subprocesses.
+python3 build.py
+calibre-customize -a dist/calibre-metadata-merge.zip
+TZ=Australia/Brisbane calibre-debug -e tests/test_review_queue.py
+
 # Network-dependent manual run, no library writes:
 calibre-debug -e tools/fetch_live.py
 ```
 
 Run each suite explicitly: M0, adapter and grid tests need Calibre, while the
 model/text/state suites run with system Python and import no Calibre/Qt modules.
-`pytest.ini` sets `--confcutdir=tests` so pytest does not collect the plugin root
-as a package and execute its Calibre-dependent `__init__.py`. This small test
-configuration is necessary for the plain pytest command above; it does not stub
-Calibre or modify the production wrapper.
+Tests that exercise working-tree modules load from `src/` without executing the
+plugin wrapper. `pytest.ini` makes the root-level `build.py` importable for the
+packaging test.
 
 ## M2 grid and library boundary
 

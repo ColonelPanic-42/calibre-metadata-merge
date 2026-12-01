@@ -30,7 +30,7 @@ Dev loop (from the repo root):
 export PATH="$HOME/opt/calibre:$PATH"
 export CALIBRE_CONFIG_DIRECTORY="$HOME/calibre-dev/config"
 calibre-debug -s                       # only if this isolated GUI is running
-calibre-customize -b "$PWD"
+calibre-customize -b "$PWD/src"
 calibre-customize -l
 calibredb add --with-library "$HOME/calibre-dev/library" --empty \
   --title 'All Systems Red' --authors 'Martha Wells' --identifier isbn:9780765397539
@@ -46,8 +46,9 @@ QT_QPA_PLATFORM=offscreen calibre-debug -e tools/spike_identify.py -- --gui \
 Do not repeat `calibredb add` on each iteration. Finish the welcome wizard on the
 isolated profile (or cancel it); Calibre may also add its Quick Start Guide.
 The skeleton's toolbar action is available for customization, not forcibly
-inserted into a user's saved toolbar. No packaging/build system is added in M0;
-`calibre-customize -b` provides the installable zip build.
+inserted into a user's saved toolbar. M0 used `calibre-customize -b` to build and
+install directly from source. For the release zip including `LICENSE`, use
+`python3 build.py` from the repository root.
 
 ## Installation and real GUI evidence
 

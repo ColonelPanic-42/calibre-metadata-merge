@@ -2,32 +2,34 @@
 
 ## Architecture and repo layout
 
-The repo root is the plugin root. A build script zips it (excluding tests and docs) into an installable plugin.
+The plugin runtime lives in `src/`. The build script archives its contents at the zip root, excluding Python caches, and adds the repository's `LICENSE`.
 
 ```text
-plugin-import-name-calibre_metadata_merge.txt   (empty file; enables multi-file plugin imports)
-__init__.py     InterfaceActionBase wrapper only; no GUI imports
-ui.py           InterfaceAction: action_spec, genesis, launch dialog
-config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
-fetch.py        adapter: per-source fetch in threads, per-source logs, covers
-fetch_worker.py, worker_process.py   isolated Calibre fetch processes and cancellation
-model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
-merge.py        pure: tag, identifier and comments merge operations
-textutil.py     pure: html to text, previews, value normalisation
-applyplan.py    pure: diff Current vs Result into a list of field writes
-apply.py        adapter: execute a plan via db.new_api
-dialog.py       main dialog
-grid.py         grid widget, cells, tag/identifier chips
-mergecells.py   merge-row controls
-coverstrip.py   horizontal single-selection cover previews
-editors.py      comments editor panel
-logview.py      failure chip row and per-source log dialog
+src/
+  plugin-import-name-calibre_metadata_merge.txt   (empty file; enables multi-file plugin imports)
+  __init__.py     InterfaceActionBase wrapper only; no GUI imports
+  ui.py           InterfaceAction: action_spec, genesis, launch dialog
+  config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
+  fetch.py        adapter: per-source fetch in threads, per-source logs, covers
+  fetch_worker.py, worker_process.py   isolated Calibre fetch processes and cancellation
+  model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
+  merge.py        pure: tag, identifier and comments merge operations
+  textutil.py     pure: html to text, previews, value normalisation
+  resources.py    pure: comment-image path policy
+  applyplan.py    pure: diff Current vs Result into a list of field writes
+  apply.py        adapter: execute a plan via db.new_api
+  dialog.py       main dialog
+  grid.py         grid widget, cells, tag/identifier chips
+  mergecells.py   merge-row controls
+  coverstrip.py   horizontal single-selection cover previews
+  editors.py      comments editor panel
+  logview.py      failure chip row and per-source log dialog
 tests/          pytest for pure modules; calibre-debug tests for adapters and GUI
 build.py        zips the plugin
 docs/PLAN.md, docs/SPIKE.md
 ```
 
-The plugin must install with `calibre-customize -b .` from the repo root and be loadable by the zip. Dev loop: `calibre-debug -s; calibre-customize -b /path/to/repo; calibre`.
+From the repo root, build and install with `python3 build.py` and `calibre-customize -a dist/calibre-metadata-merge.zip`. For a source-only development install, Calibre can also build and load `src/` with `calibre-customize -b src`.
 
 ## Milestones
 

@@ -19,9 +19,9 @@ from calibre.utils.date import UNDEFINED_DATE
 from calibre.utils.config_base import tweaks
 
 
-ROOT = Path(__file__).resolve().parents[1]
+SRC = Path(__file__).resolve().parents[1] / 'src'
 package = types.ModuleType('merge_under_test')
-package.__path__ = [str(ROOT)]
+package.__path__ = [str(SRC)]
 sys.modules[package.__name__] = package
 fetch = importlib.import_module('merge_under_test.fetch')
 model = importlib.import_module('merge_under_test.model')

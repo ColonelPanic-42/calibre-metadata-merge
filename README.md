@@ -8,6 +8,8 @@ Review each enabled metadata source separately and choose which values to keep, 
 2. In Calibre, open **Preferences → Plugins → Load plugin from file**, select the zip, and restart Calibre. From a terminal, the equivalent install is `calibre-customize -a dist/calibre-metadata-merge.zip`.
 3. If the action is not visible, open **Preferences → Toolbars & menus** and add **Review metadata from all sources** to your library toolbar or menu.
 
+The build packages the runtime files in `src/` at the zip root, plus `LICENSE`. Tests, tools, and developer docs are not packaged.
+
 ## Review a selection
 
 Select one or more books in the library, then trigger **Review metadata from all sources**. The grid shows **Current**, one column per source that found usable metadata, and **Result**. Click a cell to take its value, click a column heading to take its values, or double-click a Result cell (or press F2) to edit it. Toggle tag and identifier chips to merge values. For comments, click to replace, Shift-click or **+** to append, and use the Result editor to edit the rich text. Pick a cover in the strip; keeping Current leaves the library cover unchanged.
@@ -24,7 +26,7 @@ Go to **Preferences → Plugins → User interface action → Metadata Merge →
 
 - Results, covers and failure reasons depend on which plugins are installed and what each site returns. Sources can omit fields, truncate comments, rate-limit requests, hit CAPTCHAs or fail to start their browser. The plugin does not add support for Amazon sources.
 - The review does not change files inside books, support custom columns or provide undo. Writes are not a multi-field transaction; a storage error can leave earlier writes in place.
-- Comments preview and editor intentionally do not load embedded resources, including remote images and local book-folder images. Edited HTML may be normalized by Calibre.
+- Comments preview and editor load images only from the book's own folder; remote and other local resources are blocked. Edited HTML may be normalized by Calibre.
 - Third-party sources that deliberately detach into a new POSIX session are outside the worker's cancellation boundary.
 
 ## Manual test checklist
@@ -39,7 +41,5 @@ Use a disposable profile and library. Start with **All Systems Red** by Martha W
 4. Pick the publisher from Google, series from Goodreads, tags from two sources, edit comments, and select a cover. Apply and verify only those fields changed. Verify the comments editor's HTML round trip in an actual Apply and the chips, HTML badge and editor under your theme and font size.
 5. Open a live source's failure log and try a retry (e.g. the reported Google Images/Camoufox `browserforge` failure). Close with both a retry and a prefetch active; Calibre should stay responsive and leave no fetch workers. Exercise a source with a cached Calibre source update to check that updated code is used.
 6. On Windows, verify that a fetched comment naming a network-share image does not read it. Check worker cleanup on Windows and macOS; Linux is the automated process-liveness test platform.
-
-Open question: Should comments display images from the book's own folder?
 
 GPL-3.0; see `LICENSE`.

@@ -113,6 +113,10 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertEqual(two.grid.column_keys[1], 'source:' + SOURCE)
             wait_until(lambda: not queue.pages[2].fetching)
             self.assertIn('Book 3', calls)
+            library = Path(self.db.new_api.backend.library_path)
+            for index, book_id in enumerate(self.ids):
+                folder = self.db.new_api.get_book_path(book_id, unsafe=True)
+                self.assertEqual(Path(queue.pages[index].grid.book_dir), library / folder)
             two.previous.click()
             self.assertIs(self.page, one)
             self.assertEqual(one.state.fields['publisher'].value, 'Kept draft')
