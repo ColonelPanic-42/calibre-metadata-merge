@@ -40,6 +40,6 @@ Use a disposable profile and library. Start with **All Systems Red** by Martha W
 5. Open a live source's failure log and try a retry (e.g. the reported Google Images/Camoufox `browserforge` failure). Close with both a retry and a prefetch active; Calibre should stay responsive and leave no fetch workers. Exercise a source with a cached Calibre source update to check that updated code is used.
 6. On Windows, verify that a fetched comment naming a network-share image does not read it. Check worker cleanup on Windows and macOS; Linux is the automated process-liveness test platform.
 
-Open questions: Should comments display images from the book's own folder? Should sources that already returned data offer a refresh?
+Open question: Should comments display images from the book's own folder?
 
 GPL-3.0; see `LICENSE`.
