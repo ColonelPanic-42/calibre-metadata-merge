@@ -1,5 +1,6 @@
 """Run with calibre-debug -e and the built plugin installed in the isolated profile."""
 
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -7,7 +8,7 @@ from threading import Lock, enumerate as threads
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
@@ -159,6 +160,32 @@ class ReviewQueueTests(unittest.TestCase):
                 self.assertEqual(call.args[2], (SOURCE,))
                 self.assertEqual(call.kwargs['timeouts'], {SOURCE: 12})
             self.close()
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX process containment')
+    def test_stop_ignores_obsolete_zero_sessions_and_unowned_groups(self):
+        process = Mock(pid=100)
+        process.poll.return_value = 0
+        groups = {100: 100, 101: 101, 102: 0, 103: 10, 104: 11, 200: 200}
+        sessions = {0: 10, 11: 10, 100: 100, 101: 100, 102: 100, 103: 100, 104: 100, 200: 200}
+        process_table = ['11 S\n100 Z\n101 S\n102 S\n103 S\n104 S\n200 S\n', '11 S\n200 S\n']
+
+        def ps(args, **kwargs):
+            if 'sess=' in ' '.join(args):
+                return '11 11 0 S\n100 100 0 S\n101 101 0 S\n200 200 0 S\n'
+            return process_table.pop(0)
+
+        with patch.object(sys, 'platform', 'darwin'), \
+                patch.object(worker_process, 'start_pipe_worker', return_value=process), \
+                patch.object(worker_process.os, 'getsid', side_effect=sessions.__getitem__), \
+                patch.object(worker_process.os, 'getpgrp', return_value=11), \
+                patch.object(worker_process.os, 'getpgid', side_effect=lambda pid: groups.get(pid, pid)), \
+                patch.object(worker_process.subprocess, 'check_output', side_effect=ps), \
+                patch.object(worker_process, 'kill_group') as kill_group:
+            worker = worker_process.WorkerProcess('', Path('.'), None)
+            worker.stop()
+            self.assertEqual(kill_group.call_args_list, [call(101)])
+            for invalid_session in (None, 0, 10, 11):
+                self.assertEqual(worker_process.posix_worker_groups(invalid_session), set())
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):

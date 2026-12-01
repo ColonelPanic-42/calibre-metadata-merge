@@ -2,7 +2,6 @@ import os
 import pickle
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,9 +27,29 @@ class WorkerError(RuntimeError):
     pass
 
 
-def posix_processes():
-    rows = subprocess.check_output(['/bin/ps', '-A', '-o', 'pid=,pgid=,sess=,stat='], text=True)
-    return [line.split() for line in rows.splitlines() if line.strip()]
+def posix_worker_groups(session):
+    own_session, own_group = os.getsid(0), os.getpgrp()
+    if not session or session <= 0 or session in (own_session, own_group):
+        return set()
+    # macOS ps can report zero for every session; ask the kernel instead.
+    rows = subprocess.check_output(['/bin/ps', '-A', '-o', 'pid=,stat='], text=True)
+    groups = set()
+    for line in rows.splitlines():
+        if not line.strip():
+            continue
+        pid, state = line.split()
+        if state.startswith('Z'):
+            continue
+        pid = int(pid)
+        if pid <= 0:
+            continue
+        try:
+            group = os.getpgid(pid)
+            if group > 0 and group not in (own_group, own_session) and os.getsid(pid) == session:
+                groups.add(group)
+        except (ProcessLookupError, PermissionError):
+            continue
+    return groups
 
 
 def kill_group(group):
@@ -48,16 +67,15 @@ class WorkerProcess:
                                          stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                                          **process_args)
         if os.name == 'posix':
-            self.session = str(self.process.pid)
-            if sys.platform == 'darwin':
-                # Darwin's ps reports a session token rather than the leader's PID.
-                try:
-                    self.session = next((session for pid, _, session, _ in posix_processes()
-                                         if pid == str(self.process.pid)), None)
-                except (OSError, subprocess.SubprocessError):
-                    self.process.kill()
-                    self.process.wait()
-                    raise
+            self.session = self.process.pid
+            try:
+                if (self.session <= 0 or self.session in (os.getsid(0), os.getpgrp())
+                        or os.getsid(self.session) != self.session or os.getpgid(self.session) != self.session):
+                    raise WorkerError('Metadata worker did not start in its own POSIX session.')
+            except (OSError, WorkerError):
+                self.process.kill()
+                self.process.wait()
+                raise
         if os.name == 'nt':
             from calibre.web.automate.camoufox import create_job_object, kernel32
 
@@ -77,14 +95,12 @@ class WorkerProcess:
             pass
         try:
             if os.name == 'posix':
-                kill_group(self.process.pid)
-                if self.session is None:
-                    return
                 # Calibre's Camoufox browser inherits the session but has its own process group.
+                if self.process.poll() is None:
+                    self.process.kill()
                 deadline = time.monotonic() + 2
                 while True:
-                    groups = {int(group) for _, group, session, state in posix_processes()
-                              if session == self.session and not state.startswith('Z')}
+                    groups = posix_worker_groups(self.session)
                     for group in groups:
                         kill_group(group)
                     if not groups:
