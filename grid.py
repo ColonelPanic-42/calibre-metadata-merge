@@ -149,12 +149,26 @@ class MetadataGrid(QTableWidget):
     def remember_width(self, column, old_width, width):
         if column <= len(self.column_keys) and width > 0:
             self.column_widths[('field', *self.column_keys)[column]] = width
+            self.fit_default_result_width()
 
     def restore_widths(self):
         widths = self.column_widths or {}
         with QSignalBlocker(self.horizontalHeader()):
             for column, key in enumerate(('field', *self.column_keys)):
                 self.setColumnWidth(column, widths.get(key, 100 if column == 0 else 210))
+        self.fit_default_result_width()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_default_result_width()
+
+    def fit_default_result_width(self):
+        if self.column_widths is None or RESULT in self.column_widths or not self.column_keys:
+            return
+        column = len(self.column_keys)
+        remaining = self.viewport().width() - sum(self.columnWidth(i) for i in range(column))
+        with QSignalBlocker(self.horizontalHeader()):
+            self.setColumnWidth(column, max(210, remaining - 8))
 
     def schedule_render(self):
         if not self.render_scheduled:

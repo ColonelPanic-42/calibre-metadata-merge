@@ -31,6 +31,8 @@ Go to **Preferences → Plugins → User interface action → Metadata Merge →
 
 Use a disposable profile and library. Start with **All Systems Red** by Martha Wells (ISBN 9780765397539) and two other books.
 
+**M8 results (Linux, Calibre 9.18.0):** The zip installed and loaded in an empty profile. In the real GUI, Previous/Next worked across three selected books, the second book was already loaded when opened, the custom source selection and timeout survived reopening Preferences, and Apply and next wrote only the selected publisher on the first book. Google returned metadata for all three; Open Library returned covers for the first and third. The offscreen suite verified draft and layout persistence and checked that cancelling an active prefetch and retry left no live fetch threads or worker processes. The checks below include remaining live-profile and platform coverage.
+
 1. Install the zip in an empty profile, add the toolbar action if necessary, and open the selected books. Check Previous/Next at the queue boundaries, that the following book starts fetching before you advance, and that an unapplied draft is still present when you go back.
 2. Customize one source's timeout and choose a subset; reopen to confirm the setting sticks. Resize the review window and drag a column divider, then close and reopen to check both sizes.
 3. On a profile with the fixture sources enabled, check FictionDB, Goodreads and Google columns and inspect the empty/failure chips for ISFDB3, Wikidata, Barnes & Noble, Smashwords, Edelweiss and OpenLibraryPlus. Compare the cover results with `docs/PLAN.md`; exact metadata and availability can change. Live junk/timeout cases and third-party sources other than Goodreads were not reproduced in the earlier dedicated fetch tests.

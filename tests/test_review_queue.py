@@ -96,8 +96,10 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertFalse(one.previous.isEnabled())
             one.resize(1370, 770)
             one.grid.setColumnWidth(2, 333)
+            one.grid.setColumnWidth(3, 270)
             one.grid.render()
             self.assertEqual(one.grid.columnWidth(2), 333)
+            self.assertEqual(one.grid.columnWidth(3), 270)
             one.state.set_manual('publisher', 'Kept draft')
             one.next.click()
             two = self.page
@@ -127,6 +129,7 @@ class ReviewQueueTests(unittest.TestCase):
             wait_until(lambda: not self.page.fetching)
             self.assertEqual(self.page.size(), size)
             self.assertEqual(self.page.grid.columnWidth(2), 333)
+            self.assertEqual(self.page.grid.columnWidth(3), 270)
             self.close()
 
     def test_customization_defaults_and_per_source_timeout(self):
