@@ -161,6 +161,7 @@ class CoversTests(unittest.TestCase):
         plugin = SimpleNamespace(name='Stub', is_configured=lambda: True)
         with patch.object(ui, 'read_current', return_value=self.current), \
                 patch.object(ui, 'read_cover', return_value=None), \
+                patch.object(ui, 'book_folder', return_value='/library/Author/Book (1)'), \
                 patch.object(ui, 'update_sources'), \
                 patch.object(ui, 'metadata_plugins', side_effect=lambda caps: [plugin, plugin] if caps == ['identify'] else [plugin]), \
                 patch.object(ui, 'fetch_all', side_effect=metadata), \
@@ -172,6 +173,7 @@ class CoversTests(unittest.TestCase):
             QApplication.processEvents()
             QApplication.processEvents()
             dialog = next(iter(action.dialogs))
+            self.assertEqual(dialog.grid.book_dir, '/library/Author/Book (1)')
             if abort_after_metadata:
                 fetch_cover.assert_not_called()
                 self.assertIsNone(dialog.cover_total)

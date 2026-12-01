@@ -9,7 +9,7 @@ from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name, lang_map
 
 from .dialog import MetadataMergeDialog
-from .apply import apply_plan, read_cover, read_current
+from .apply import apply_plan, book_folder, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
 from .fetch import fetch_all, fetch_covers, fetch_source, safe_patch_plugins, source_busy
 from .model import Identity, SourceOutcome, Status, merge_identifiers_for_covers
@@ -112,7 +112,8 @@ class MetadataMergeAction(InterfaceAction):
         dialog = MetadataMergeDialog(current, parent=self.gui, total_sources=len(sources),
                                      lang_name=calibre_langcode_to_name, abort=abort,
                                      current_cover=read_cover(db, ids[0]),
-                                     language_ok=lambda code: code in lang_map())
+                                     language_ok=lambda code: code in lang_map(),
+                                     book_dir=book_folder(db, ids[0]))
         dialog.book_id = ids[0]
         dialog.source_order = tuple(p.name for p in sources)
         dialog.fetching = True

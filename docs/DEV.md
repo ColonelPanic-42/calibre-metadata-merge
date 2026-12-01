@@ -16,7 +16,7 @@ export PATH="$HOME/opt/calibre:$PATH"
 
 # Development dependency only; no runtime third-party dependency is added.
 python3 -m pip install --user pytest
-TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py tests/test_failure_text.py
+TZ=Australia/Brisbane python3 -m pytest tests/test_model.py tests/test_textutil.py tests/test_textutil_edit.py tests/test_state.py tests/test_applyplan.py tests/test_merge.py tests/test_comments_text.py tests/test_failure_text.py tests/test_resources.py
 calibre-debug -e tests/test_fetch.py
 calibre-debug -e tests/test_m0.py
 TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
@@ -402,6 +402,36 @@ font-list 404/fallback warning from M0 recurred; browser startup completed in
 result occurred; those paths are covered by fakes through core. Other third-party
 fixture sources were not installed or re-tested. No new GUI surface or library
 write is part of M1, and no visual GUI check was performed for this milestone.
+
+## Comment images (M6 follow-up)
+
+The comments viewer and the Result editor load an image only from the current
+book's library folder (`apply.book_folder`: the library path joined with
+`Cache.get_book_path(book_id, unsafe=True)`). `resources.book_image_path` decides
+lexically, with no filesystem access, whether a reference can name a file in that
+folder: no scheme or `file:` without a host, no backslashes or `//` anywhere (UNC
+and network shares), no Windows drive or rooted path outside the folder, and no
+`..` escape. Only a path that passes is resolved: `editors.book_image` then
+requires `realpath(path)` to be inside `realpath(book_dir)` (symlink escape), a
+regular file and at most 32 MiB, and decodes it to a `QImage`: given bytes it cannot
+decode, `QTextDocument` would retry the name itself relative to the working
+directory. Everything else, and every non-image resource,
+is drawn as the `[image] not loaded` placeholder. Image tags are never rewritten.
+The log viewer and any widget without a book folder load nothing.
+
+`tests/test_resources.py` covers the lexical policy (POSIX and `ntpath`).
+`tests/test_comments.py` builds a temporary library whose book folder holds
+`art.png` and `sub/deep.png`, plus `outside.png` beside it and symlinks
+`escape.png` and `up/` that point out; it checks the loaded and placeholder sizes
+in the viewer and the editor, that the editor keeps every `<img>`, and that blocked
+references never call `realpath`, `isfile`, `getsize` or `open`.
+
+"Change size" in the Result editor shows a message and points to the HTML source
+tab, for loaded images and placeholders alike. Calibre 9.18.0's own action is broken
+for an inline image: `resize_image_at` moves its cursor back with `KeepAnchor`, so
+`charFormat()` reads the character before the image. Usually that is text and the
+action does nothing (stock Calibre's metadata editor behaves the same); when two
+images touch, it gives the second image the first one's source.
 
 ## M7 failure chips and logs
 

@@ -317,7 +317,7 @@ class MergeCell(QWidget):
     def view_comments(self):
         name = 'Result' if self.column == RESULT else 'Current' if self.column == CURRENT else self.column_label()
         viewer = CommentsViewer(f'{name} comments', self.grid.state.value('comments', self.column) or '',
-                                self.grid.window())
+                                self.grid.window(), self.grid.book_dir)
         self.grid.comment_viewers.append(viewer)
         viewer.destroyed.connect(lambda: self.grid.comment_viewers.remove(viewer)
                                  if viewer in self.grid.comment_viewers else None)
@@ -325,7 +325,7 @@ class MergeCell(QWidget):
         return viewer
 
     def edit_comments(self):
-        dialog = CommentsEditorDialog(self.grid.state.value('comments', RESULT) or '', self.grid)
+        dialog = CommentsEditorDialog(self.grid.state.value('comments', RESULT) or '', self.grid, self.grid.book_dir)
         self.grid.comments_editor = dialog
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:

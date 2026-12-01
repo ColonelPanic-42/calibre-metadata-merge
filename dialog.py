@@ -18,7 +18,7 @@ class MetadataMergeDialog(QDialog):
 
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
                  book_number=1, book_count=1, lang_name=lambda code: code, abort=None,
-                 current_cover=None, language_ok=None):
+                 current_cover=None, language_ok=None, book_dir=None):
         super().__init__(parent)
         self.abort = abort if abort is not None else Event()
         self.current = current or SourceResult('Current', '')
@@ -45,6 +45,7 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(QLabel('Click a value to select it · Click a column heading to take all · Double-click Result or press F2 to edit', self))
         layout.addWidget(QLabel('Toggle tags · Click Result chips to remove them · Type new tags or identifiers and press Enter · Append comments with + or Shift-click', self))
         self.grid = MetadataGrid(self.state, lang_name, self, language_ok)
+        self.grid.book_dir = book_dir  # comment images load only from here
         layout.addWidget(self.grid, 1)
         self.covers = CoverStrip(self.state, current_cover, self)
         layout.addWidget(self.covers)

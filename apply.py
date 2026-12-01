@@ -1,6 +1,7 @@
 """Library boundary: convert library ratings to the model's 0–5 stars."""
 
 from datetime import timezone
+import os
 
 from calibre.utils.date import is_date_undefined
 
@@ -20,6 +21,12 @@ def read_current(db, book_id):
         rating=float(mi.rating) / 2 if mi.rating is not None else None,
         languages=list(mi.languages or []), identifiers=dict(mi.get_identifiers()),
         comments=mi.comments)
+
+
+def book_folder(db, book_id):
+    """Absolute path of the book's library folder, or None. Does not create it."""
+    path = db.new_api.get_book_path(book_id, unsafe=True)
+    return os.path.join(db.new_api.backend.library_path, path) if path else None
 
 
 def read_cover(db, book_id):

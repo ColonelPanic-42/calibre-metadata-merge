@@ -48,6 +48,7 @@ class MetadataGrid(QTableWidget):
         self.column_keys = ()
         self.invalid_edits = {}
         self.comment_viewers = []
+        self.book_dir = None
         self.comments_editor = None
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
