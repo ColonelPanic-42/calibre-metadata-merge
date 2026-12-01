@@ -5,8 +5,7 @@ from threading import Lock
 
 from calibre.ebooks.metadata.sources.update import update_sources
 
-from .config import enabled_sources
-from .fetch import fetch_all, fetch_covers, fetch_source, safe_patch_plugins
+from .fetch import enabled_sources, fetch_all, fetch_covers, fetch_source, safe_patch_plugins
 from .model import SourceOutcome, Status
 
 
@@ -49,7 +48,7 @@ def run(directory):
             update_sources()
         safe_patch_plugins()
         capability = {'retry-metadata': 'identify', 'retry-cover': 'cover'}.get(kind, kind)
-        sources = [p for p in enabled_sources(capability) if p.name in names]
+        sources = enabled_sources(capability, names)
         for source in sources:
             if cache := caches.get(source.name):
                 try:

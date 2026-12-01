@@ -9,10 +9,6 @@ prefs = JSONConfig('plugins/calibre_metadata_merge')
 prefs.defaults.update(sources=None, timeouts={}, size=None, column_widths={})
 
 
-def enabled_sources(capability):
-    return [p for p in metadata_plugins([capability]) if p.is_configured()]
-
-
 class ConfigWidget(QWidget):
     def __init__(self):
         super().__init__()

@@ -13,6 +13,8 @@ import time
 from io import StringIO
 from queue import Empty, Queue
 from threading import Event, Lock, Thread
+import traceback
+from types import FunctionType
 
 from calibre.customize.ui import metadata_plugins
 from calibre.ebooks.metadata.sources.base import create_log
@@ -102,13 +104,39 @@ def safe_patch_plugins():
         pass
 
 
+def enabled_sources(capability, names=None):
+    sources = []
+    for plugin in metadata_plugins([capability]):
+        if names is not None and plugin.name not in names:
+            continue
+        try:
+            if plugin.is_configured():
+                sources.append(plugin)
+        except Exception:
+            traceback.print_exc()
+    return sources
+
+
+def _identify_one(name, log, abort, **kwargs):
+    # Calibre checks is_configured before allowed_plugins. Narrow its lookup
+    # without changing module globals shared by other identify threads.
+    core_globals = identify.__globals__
+    enumerate_plugins = core_globals['metadata_plugins']
+
+    def selected_plugins(capabilities):
+        return (p for p in enumerate_plugins(capabilities) if p.name == name)
+
+    core_identify = FunctionType(identify.__code__, dict(core_globals, metadata_plugins=selected_plugins),
+                                 argdefs=identify.__defaults__)
+    return core_identify(log, abort, allowed_plugins=[name], **kwargs)
+
+
 def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None):
     if not isinstance(timeout, Mapping) and timeout <= 0:
         raise ValueError('timeout must be positive')
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = list(sources) if sources is not None else [
-        p for p in metadata_plugins([capability]) if p.is_configured()]
+    plugins = list(sources) if sources is not None else enabled_sources(capability)
     shared_abort = abort if abort is not None else Event()
     outcomes = [None] * len(plugins)
     payloads = [[] for _ in plugins]
@@ -161,8 +189,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                                 if cover_cb is not None:
                                     cover_cb(cover)
                 else:
-                    raw = identify(log, source_abort, allowed_plugins=[plugin.name],
-                                   **_kwargs(identity, source_timeout))
+                    raw = _identify_one(plugin.name, log, source_abort, **_kwargs(identity, source_timeout))
                     junk = 0
                     for relevance, mi in enumerate(raw):
                         result = _convert(plugin.name, mi, relevance)
@@ -255,7 +282,7 @@ def fetch_source(identity, name, covers=False, abort=None, progress_cb=None, tim
     """
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = [p for p in metadata_plugins([capability]) if p.name == name and p.is_configured()]
+    plugins = enabled_sources(capability, (name,))
     if not plugins:
         outcome = SourceOutcome(name, Status.ERROR, log=f'{name} is no longer an enabled and configured '
                                 f'{capability} source, so it was not retried.\n', error='source not enabled')

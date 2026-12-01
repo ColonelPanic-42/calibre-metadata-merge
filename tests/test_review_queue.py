@@ -65,7 +65,7 @@ class ReviewQueueTests(unittest.TestCase):
         self.prefs = self.enterContext(patch.object(ui, 'prefs', config.JSONConfig('plugins/m8-test-review')))
         self.prefs.defaults.update(config.prefs.defaults)
         self.prefs.clear()
-        self.enterContext(patch.object(ui, 'enabled_sources', side_effect=CAPABILITIES.__getitem__))
+        self.enterContext(patch.object(ui, 'enabled_sources', side_effect=lambda cap, names: CAPABILITIES[cap]))
         self.addCleanup(self.close)
 
     @property
@@ -154,7 +154,7 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertFalse(reopened.rows['Extra'][0].isChecked())
             self.assertEqual(reopened.rows[SOURCE][1].value(), 12)
         with patch.object(ui, 'fetch_in_worker') as worker, patch.object(ui, 'enabled_sources',
-                side_effect=lambda kind: plugins if kind == 'identify' else []):
+                side_effect=lambda kind, names: [p for p in plugins if p.name in names] if kind == 'identify' else []):
             self.show()
             wait_until(lambda: not self.page.fetching)
             calls = [call for call in worker.call_args_list if call.args[0] == 'identify']
@@ -272,6 +272,37 @@ class ReviewQueueTests(unittest.TestCase):
             unselected.load_caches.assert_not_called()
             self.assertEqual(healthy.dump_caches(), expected)
             self.assertEqual(report.call_count, 2)
+
+    def test_configuration_failure_does_not_block_initial_fetch_or_retry(self):
+        class TestSource(Source):
+            capabilities = frozenset({'identify'})
+
+            def identify(self, log, result_queue, abort, **kwargs):
+                result_queue.put(Metadata('Found Book', ['Author']))
+
+        healthy, broken, unselected = [TestSource(None) for _ in range(3)]
+        healthy.name, broken.name, unselected.name = SOURCE, 'Broken', 'Unselected'
+        for source in (broken, unselected):
+            source.is_configured = Mock(side_effect=ValueError('broken configuration'))
+        identity = model.Identity('Book', ['Author'], {})
+
+        def run(kind, names):
+            with TemporaryDirectory() as path:
+                directory = Path(path)
+                with (directory / 'request').open('wb') as stream:
+                    pickle.dump((kind, identity, names, {}, False, {}), stream)
+                fetch_worker.run(directory)
+                return [pickle.loads(event.read_bytes()) for event in sorted(directory.glob('[0-9]*'))]
+
+        with patch.object(calibre_plugins_ui, '_initialized_plugins', [unselected, broken, healthy]):
+            initial = run('identify', (healthy.name, broken.name))
+            retry = run('retry-metadata', (healthy.name,))
+            unselected.is_configured.assert_not_called()
+            broken.is_configured.assert_called_once_with()
+            self.assertEqual([(k, o.source_name, o.status) for k, o in initial[:-1]],
+                             [('outcome', broken.name, model.Status.ERROR), ('outcome', healthy.name, model.Status.OK)])
+            self.assertEqual([(k, o.source_name, o.status) for k, o in retry[:-1]],
+                             [('outcome', healthy.name, model.Status.OK)])
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):

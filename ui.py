@@ -11,8 +11,8 @@ from calibre.utils.localization import calibre_langcode_to_name, lang_map
 from .dialog import MetadataMergeDialog
 from .apply import apply_plan, book_folder, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
-from .config import enabled_sources, prefs
-from .fetch import safe_patch_plugins
+from .config import prefs
+from .fetch import enabled_sources, safe_patch_plugins
 from .model import Identity, SourceOutcome, Status, merge_identifiers_for_covers
 from .worker_process import fetch_in_worker
 
@@ -93,7 +93,7 @@ class ReviewQueue(QObject):
         self.worker = partial(fetch_in_worker, timeouts=self.timeouts)
         safe_patch_plugins()
         selection = prefs['sources']
-        self.sources = {cap: tuple(p.name for p in enabled_sources(cap) if selection is None or p.name in selection)
+        self.sources = {cap: tuple(p.name for p in enabled_sources(cap, selection))
                         for cap in ('identify', 'cover')}
 
     def prepare(self, index):
