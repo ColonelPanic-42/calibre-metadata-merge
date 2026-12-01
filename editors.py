@@ -58,7 +58,10 @@ def blocked_resource():
 
 
 def book_image(kind, url, book_dir):
-    """Image bytes for `url` if it is a file inside `book_dir`, else None.
+    """Decoded QImage for `url` if it is an image file inside `book_dir`, else None.
+
+    Decoding here matters: given bytes it cannot decode, QTextDocument retries the
+    name itself, relative to the working directory.
 
     The lexical check runs first, so a blocked path is never resolved or opened."""
     if kind != QTextDocument.ResourceType.ImageResource:
@@ -71,9 +74,11 @@ def book_image(kind, url, book_dir):
         if not inside(real, folder) or not os.path.isfile(real) or os.path.getsize(real) > MAX_IMAGE_BYTES:
             return None
         with open(real, 'rb') as f:
-            return f.read()
+            data = f.read()
     except (OSError, ValueError):
         return None
+    image = QImage.fromData(data)
+    return None if image.isNull() else image
 
 
 class BookImages:
@@ -82,12 +87,12 @@ class BookImages:
     book_dir = None
 
     def loadResource(self, kind, url):
-        data = book_image(kind, url, self.book_dir)
-        if data is None:
+        image = book_image(kind, url, self.book_dir)
+        if image is None:
             self.blocked_resources.append(url.toString())
             return blocked_resource()
         self.loaded_resources.append(url.toString())
-        return QByteArray(data)
+        return image
 
 
 class OfflineBrowser(BookImages, QTextBrowser):
@@ -141,7 +146,11 @@ class OfflineEditorWidget(BookImages, EditorWidget):
         fmt = c.charFormat()  # the image just before the position the context menu passes
         if fmt.isImageFormat() and book_image(QTextDocument.ResourceType.ImageResource,
                                               QUrl(fmt.toImageFormat().name()), self.book_dir) is not None:
-            return super().resize_image_at(cursor_pos)
+            # Calibre 9.18.0's action reads the format of the character before the image,
+            # so it does nothing or gives this image the previous image's source.
+            info_dialog(self, 'Change size', "Calibre's Change size action does not work for images inside "
+                        'text in this version. Set width and height in the HTML source tab instead.', show=True)
+            return
         # Calibre's resize fits the loaded image's own size; the placeholder's would be wrong.
         info_dialog(self, 'Image not loaded', 'Only images in the book\'s own folder are loaded here, so '
                     'this image\'s size cannot be changed with this action. Set width and height in the HTML '

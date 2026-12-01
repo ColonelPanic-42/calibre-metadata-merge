@@ -163,7 +163,8 @@ class CommentsTests(unittest.TestCase):
     def assert_book_images(self, widget, loaded, blocked):
         for url, size in [*loaded.items(), *((u, editors.PLACEHOLDER_SIZE) for u in blocked)]:
             data = widget.document().resource(QTextDocument.ResourceType.ImageResource, QUrl(url))
-            image = data.toImage() if hasattr(data, 'toImage') else QImage.fromData(data)
+            image = data if isinstance(data, QImage) else data.toImage() if hasattr(data, 'toImage') \
+                else QImage.fromData(data)
             self.assertEqual((image.width(), image.height()), size, url)
 
     def test_viewer_and_editor_load_only_book_folder_images(self):
@@ -193,7 +194,7 @@ class CommentsTests(unittest.TestCase):
                 self.assertIsNone(editors.book_image(QTextDocument.ResourceType.ImageResource, QUrl(url), book), url)
             self.assertIsNone(editors.book_image(QTextDocument.ResourceType.StyleSheetResource, QUrl('a.css'), book))
 
-    def test_change_size_works_for_book_folder_images(self):
+    def test_change_size_never_uses_calibres_broken_action(self):
         book, _, _, _ = self.book_images()
         dialog = editors.CommentsEditorDialog('<p>x<img src="art.png" width="50" height="40"></p>', self.dialog, book)
         self.addCleanup(dialog.deleteLater)
@@ -203,10 +204,46 @@ class CommentsTests(unittest.TestCase):
         with mock.patch.object(editors, 'info_dialog', lambda *args, **kw: shown.append(args[1])), \
                 mock.patch.object(editors.EditorWidget, 'resize_image_at', lambda self, pos: stock.append(pos)):
             widget.resize_image_at(position)
-            self.assertEqual((shown, stock), ([], [position]))
             dialog.editor.html = '<p>x<img src="https://example.invalid/art.png"></p>'
             widget.resize_image_at(widget.first_image_replacement_char_position_for('https://example.invalid/art.png'))
-            self.assertEqual((shown, stock), (['Image not loaded'], [position]))
+            self.assertEqual((shown, stock), (['Change size', 'Image not loaded'], []))
+
+    def test_undecodable_book_file_is_not_retried_from_working_directory(self):
+        book = adapter.book_folder(self.db, self.book_id)
+        os.makedirs(book, exist_ok=True)
+        Path(book, 'bad.png').write_bytes(b'not an image')
+        with TemporaryDirectory() as cwd:
+            image = QImage(8, 3, QImage.Format.Format_RGB32)
+            image.fill(0xff0000)
+            self.assertTrue(image.save(os.path.join(cwd, 'bad.png')))
+            old = os.getcwd()
+            os.chdir(cwd)
+            self.addCleanup(os.chdir, old)
+            viewer = editors.CommentsViewer('Bad', '<p><img src="bad.png"></p>', self.dialog, book)
+            self.addCleanup(viewer.close)
+            viewer.show()
+            viewer.browser.grab()
+            self.assert_book_images(viewer.browser, {}, ('bad.png',))
+            self.assertEqual(viewer.browser.blocked_resources, ['bad.png'])
+
+    def test_each_image_is_read_once(self):
+        book, html, loaded, _ = self.book_images()
+        viewer = editors.CommentsViewer('Goodreads comments', html, self.dialog, book)
+        self.addCleanup(viewer.close)
+        viewer.show()
+        for width in (300, 500, 400):
+            viewer.resize(width, 300)
+            viewer.browser.grab()
+        editor = editors.CommentsEditorDialog(html, self.dialog, book)
+        self.addCleanup(editor.deleteLater)
+        editor.show()
+        for width in (300, 500, 400):
+            editor.resize(width, 300)
+            editor.grab()
+        editor.reject()
+        for reads in (viewer.browser.loaded_resources, editor.editor.editor.loaded_resources):
+            self.assertEqual(sorted(reads), sorted(set(reads)))  # QTextDocument caches what it loaded
+            self.assertEqual(set(reads), set(loaded))
 
     def test_preview_lines_keep_text_after_emoji(self):
         text = ' '.join(['\U0001F916 robot word'] * 30)
