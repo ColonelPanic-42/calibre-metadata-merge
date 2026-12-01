@@ -9,11 +9,12 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QKeyEvent, QMouseEvent, QPlainTextEdit, QPoint, QPointF, QTimer, QToolTip, Qt, QWidget
+from qt.core import QApplication, QDialog, QDialogButtonBox, QEvent, QKeyEvent, QMouseEvent, QPoint, QPointF, QTimer, QToolTip, Qt, QWidget
+from calibre.gui2 import Application
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 
-from support import model, module
+from support import model, module, textutil as model_text
 
 
 adapter = module('apply')
@@ -162,13 +163,15 @@ class MergeGridTests(unittest.TestCase):
 
         def finish_edit():
             editor_dialog = QApplication.activeModalWidget()
-            editor_dialog.findChild(QPlainTextEdit).setPlainText('<p>First</p>\n<p>Second</p>')
+            editor_dialog.editor.tab = 'code'
+            editor_dialog.editor.code_edit.setPlainText('<p>First</p>\n<p>Second</p>')
             editor_dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
 
         control = self.control('comments', model.RESULT, 'comments:value')
         QTimer.singleShot(0, finish_edit)
         click(control)
-        self.assertEqual(self.dialog.state.value('comments', model.RESULT), '<p>First</p>\n<p>Second</p>')
+        self.assertEqual(model_text.comment_text(self.dialog.state.value('comments', model.RESULT)), 'First\nSecond')
+        self.assertTrue(self.dialog.state.fields['comments'].manual)
 
     def test_accepting_untouched_comments_preserves_nonbreaking_spaces(self):
         goodreads = 'source:Goodreads'
@@ -265,6 +268,7 @@ class MergeGridTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    app = QApplication.instance() or QApplication([])
+    # Calibre's comments editor needs calibre.gui2.Application (theme helpers).
+    app = QApplication.instance() or Application([])
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(MergeGridTests))
     raise SystemExit(not result.wasSuccessful())

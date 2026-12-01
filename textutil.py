@@ -1,11 +1,12 @@
 """Pure field presentation, comparison and manual-input parsing."""
 
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 import math
 import re
 import unicodedata
 
-from .merge import normalize_identifiers
+from .merge import comment_fragment, has_markup, normalize_identifiers
 
 
 def clean(value):
@@ -141,3 +142,65 @@ def parse_manual(field, text, language_ok=None):
             raise ValueError('Unknown language code: ' + ', '.join(unknown))
         return list(dict.fromkeys(codes))
     raise KeyError(field)
+
+
+BLOCK_TAGS = frozenset(('p', 'br', 'div', 'li', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+                        'blockquote', 'ul', 'ol', 'tr', 'table', 'pre'))
+CELL_TAGS = frozenset(('td', 'th'))
+PREVIEW_LIMIT = 120
+
+
+class _CommentText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style'):
+            self.skip += 1
+        elif tag in BLOCK_TAGS:
+            self.parts.append('\n')
+        elif tag in CELL_TAGS:
+            self.parts.append(' ')
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in BLOCK_TAGS:
+            self.parts.append('\n')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style'):
+            self.skip = max(0, self.skip - 1)
+        elif tag in BLOCK_TAGS:
+            self.parts.append('\n')
+        elif tag in CELL_TAGS:
+            self.parts.append(' ')
+
+    def handle_data(self, data):
+        if not self.skip:
+            # Source line breaks inside HTML are plain whitespace.
+            self.parts.append(' '.join(data.split('\n')))
+
+
+def comment_text(text):
+    """Plain text of comments: block tags become line breaks, other tags are
+    dropped, entities decoded, whitespace collapsed and blank lines removed."""
+    parser = _CommentText()
+    parser.feed(comment_fragment(text))
+    parser.close()
+    lines = (' '.join(line.split()) for line in ''.join(parser.parts).split('\n'))
+    return '\n'.join(line for line in lines if line)
+
+
+def clip(text, limit=PREVIEW_LIMIT):
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = max(cut.rfind(' '), cut.rfind('\n'))
+    if space > limit * 2 // 3:
+        cut = cut[:space]
+    return cut.rstrip(' \n.,;:') + '…'
+
+
+def comment_preview(text, limit=PREVIEW_LIMIT):
+    return clip(comment_text(text), limit)

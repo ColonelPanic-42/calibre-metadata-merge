@@ -1,8 +1,11 @@
 """Pure rules for merging tags, identifiers and comments."""
 
 from html import escape
-from html.parser import HTMLParser
 import re
+
+MARKUP = re.compile(r'</?[a-zA-Z][^>]*>')
+
+
 
 
 def unique_tags(tags):
@@ -68,22 +71,13 @@ def append_comments(current, incoming):
     return f'{comment_fragment(current)}\n<p><br></p>\n{comment_fragment(incoming)}'
 
 
+def has_markup(text):
+    """True when comments contain HTML tags (entities alone are not markup)."""
+    return bool(MARKUP.search(text or ''))
+
+
 def comment_fragment(text):
-    if re.search(r'</?[a-zA-Z][^>]*>', text):
+    """HTML for comments: markup is kept as is, plain text is escaped with line breaks kept."""
+    if has_markup(text):
         return text
-    return '<p>' + '<br>'.join(escape(line) for line in text.splitlines()) + '</p>'
-
-
-class CommentLabel(HTMLParser):
-    def __init__(self, text):
-        super().__init__()
-        self.parts = []
-        self.feed(comment_fragment(text))
-        self.close()
-
-    def handle_data(self, text):
-        self.parts.append(text)
-
-
-def comment_label(text):
-    return ' '.join(' '.join(CommentLabel(text or '').parts).split())
+    return '<p>' + '<br>'.join(escape(line) for line in (text or '').splitlines()) + '</p>'
