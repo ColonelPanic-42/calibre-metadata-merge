@@ -208,6 +208,26 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertEqual(outcome.status, model.Status.EMPTY, outcome.log)
             self.assertIn('Reused cache for Book 1', outcome.log)
 
+    def test_cover_retry_reuses_cache_from_metadata_retry(self):
+        fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
+        bootstrap = ('import runpy\n'
+                     f'runpy.run_path({str(fixture)!r})["register_cached_source"](d, fail_initial=True)\n'
+                     'run(d)')
+        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'enabled_sources', return_value=CAPABILITIES['identify']):
+            self.show()
+            wait_until(lambda: not self.page.fetching)
+            self.assertEqual(self.page.outcomes[SOURCE].status, model.Status.ERROR)
+            self.assertEqual(self.page.cover_outcomes[SOURCE].status, model.Status.ERROR)
+            self.page.show_log('metadata', SOURCE).retry.click()
+            wait_until(lambda: self.page.outcomes[SOURCE].status == model.Status.OK)
+            self.page.show_log('cover', SOURCE).retry.click()
+            wait_until(lambda: ('cover', SOURCE) not in self.page.retrying)
+            outcome = self.page.cover_outcomes[SOURCE]
+            self.assertEqual(outcome.status, model.Status.EMPTY, outcome.log)
+            self.assertIn('Reused cache for Book 1', outcome.log)
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()

@@ -66,7 +66,7 @@ def run(directory):
                 fetch_all(identity, sources, abort=abort, progress_cb=outcome, timeout=timeouts)
             else:
                 fetch_covers(identity, sources, abort=abort, progress_cb=outcome, cover_cb=cover, timeout=timeouts)
-        if kind in ('identify', 'retry-identify') and not abort.is_set():
+        if kind in ('identify', 'retry-metadata') and not abort.is_set():
             updated_caches = {name: cache for name, cache in dump_caches().items() if name in names}
     except Exception:
         publish('error', traceback.format_exc())

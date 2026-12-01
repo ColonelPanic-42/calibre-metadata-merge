@@ -35,7 +35,7 @@ def register(request_dir, test_dir):
     ui._initialized_plugins.append(FixtureSource(None))
 
 
-def register_cached_source(request_dir):
+def register_cached_source(request_dir, fail_initial=False):
     with (request_dir / 'request').open('rb') as stream:
         kind, *_ = pickle.load(stream)
 
@@ -44,6 +44,8 @@ def register_cached_source(request_dir):
         capabilities = frozenset({'identify', 'cover'})
 
         def identify(self, log, result_queue, abort, title=None, authors=None, **kwargs):
+            if fail_initial and kind == 'identify':
+                raise ValueError('Fixture metadata failed; retry it')
             self.cache_identifier_to_cover_url('shared-id', title)
             metadata = Metadata(title, authors)
             metadata.set_identifier('fixture', 'shared-id')
