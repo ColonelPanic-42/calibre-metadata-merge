@@ -1,7 +1,8 @@
 """Comments viewer and editor. Adapter module: imports Calibre's GUI."""
 
 from qt.core import (
-    QByteArray, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
+    QBuffer, QByteArray, QColor, QDialog, QDialogButtonBox, QIcon, QImage, QIODevice, QLabel, QPainter, QPen,
+    QPlainTextEdit, QRectF, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
 )
 from calibre.gui2.comments_editor import Editor, EditorWidget
 from calibre.library.comments import comments_to_html
@@ -10,15 +11,44 @@ from .merge import comment_fragment
 from .textutil import has_markup
 
 
-# A transparent 1x1 PNG. Returning None would let QTextDocument fall back to
-# reading local files and network shares itself.
-BLOCKED_IMAGE = bytes.fromhex(
-    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
-    '0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082')
+# Fetched comments can name remote, network-share or local paths, so no
+# resource is loaded. Every image is drawn as this placeholder instead; returning
+# None would let QTextDocument read local files and network shares itself.
+PLACEHOLDER_SIZE = (140, 96)
+PLACEHOLDER_TEXT = 'Image not loaded'
+_placeholder = None
+
+
+def placeholder_png():
+    global _placeholder
+    if _placeholder is None:
+        width, height = PLACEHOLDER_SIZE
+        image = QImage(width, height, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        grey = QColor(128, 128, 128)
+        fill = QColor(grey)
+        fill.setAlpha(40)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(fill)
+        painter.setPen(QPen(grey, 1, Qt.PenStyle.DashLine))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, width - 1, height - 1), 6, 6)
+        icon = QIcon.ic('view-image.png').pixmap(32, 32)
+        if not icon.isNull():
+            painter.drawPixmap((width - 32) // 2, 14, icon)
+        painter.setPen(grey)
+        painter.drawText(QRectF(4, 52, width - 8, height - 56),
+                         Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap, PLACEHOLDER_TEXT)
+        painter.end()
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, 'PNG')
+        _placeholder = bytes(buffer.data())
+    return _placeholder
 
 
 def blocked_resource():
-    return QByteArray(BLOCKED_IMAGE)
+    return QByteArray(placeholder_png())
 
 
 class OfflineBrowser(QTextBrowser):
@@ -63,7 +93,7 @@ class CommentsViewer(QDialog):
 
 class OfflineEditorWidget(EditorWidget):
     """Calibre's editor widget without resource loading: fetched comments may name
-    remote, network-share or arbitrary local paths. Image tags are kept, drawn blank."""
+    remote, network-share or arbitrary local paths. Image tags are kept, drawn as a placeholder."""
 
     def loadResource(self, kind, name):
         return blocked_resource()

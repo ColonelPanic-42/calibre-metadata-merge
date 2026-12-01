@@ -119,7 +119,8 @@ class CommentsTests(unittest.TestCase):
                         QUrl('https://example.invalid/x.png'), QUrl('x.png')):
                 data = widget.document().resource(QTextDocument.ResourceType.ImageResource, url)
                 image = data.toImage() if hasattr(data, 'toImage') else QImage.fromData(data)
-                self.assertEqual((image.width(), image.height()), (1, 1), url.toString())
+                self.assertEqual((image.width(), image.height()), editors.PLACEHOLDER_SIZE, url.toString())
+                self.assertGreater(image.pixelColor(0, image.height() // 2).alpha(), 0, url.toString())
 
     def test_preview_lines_keep_text_after_emoji(self):
         text = ' '.join(['\U0001F916 robot word'] * 30)
