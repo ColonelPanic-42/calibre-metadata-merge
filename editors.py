@@ -4,6 +4,7 @@ from qt.core import (
     QBuffer, QByteArray, QColor, QDialog, QDialogButtonBox, QIcon, QImage, QIODevice, QLabel, QPainter, QPen,
     QPlainTextEdit, QRectF, QTabWidget, QTextBrowser, QVBoxLayout, Qt,
 )
+from calibre.gui2 import info_dialog
 from calibre.gui2.comments_editor import Editor, EditorWidget
 from calibre.library.comments import comments_to_html
 
@@ -97,6 +98,12 @@ class OfflineEditorWidget(EditorWidget):
 
     def loadResource(self, kind, name):
         return blocked_resource()
+
+    def resize_image_at(self, cursor_pos):
+        # Calibre's resize fits the loaded image's own size; the placeholder's would be wrong.
+        info_dialog(self, 'Image not loaded', 'Images in comments are not loaded here, so their size '
+                    'cannot be changed with this action. Set width and height in the HTML source tab instead.',
+                    show=True)
 
 
 class OfflineEditor(Editor):

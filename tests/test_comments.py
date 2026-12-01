@@ -122,6 +122,20 @@ class CommentsTests(unittest.TestCase):
                 self.assertEqual((image.width(), image.height()), editors.PLACEHOLDER_SIZE, url.toString())
                 self.assertGreater(image.pixelColor(0, image.height() // 2).alpha(), 0, url.toString())
 
+    def test_change_size_explains_instead_of_resizing_placeholder(self):
+        dialog = editors.CommentsEditorDialog('<p>x<img src="x.png" width="50" height="40"></p>', self.dialog)
+        self.addCleanup(dialog.deleteLater)
+        widget = dialog.editor.editor
+        before = widget.html
+        shown = []
+        original = editors.info_dialog
+        editors.info_dialog = lambda *args, **kw: shown.append(args[1])
+        self.addCleanup(setattr, editors, 'info_dialog', original)
+        widget.resize_image_at(2)
+        self.assertEqual(shown, ['Image not loaded'])
+        self.assertEqual(widget.html, before)
+        self.assertIn('width="50"', before)
+
     def test_preview_lines_keep_text_after_emoji(self):
         text = ' '.join(['\U0001F916 robot word'] * 30)
         lines = mergecells.elide_lines(text, self.grid.font(), 120).split('\n')
