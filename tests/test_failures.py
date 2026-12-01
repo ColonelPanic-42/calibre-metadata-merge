@@ -1,5 +1,6 @@
 """M7 failure chips, log dialog and retry. Run using calibre-debug -e with an isolated config and offscreen Qt."""
 
+from concurrent.futures import ThreadPoolExecutor
 import importlib
 from pathlib import Path
 import sys
@@ -99,6 +100,8 @@ class FailureTests(unittest.TestCase):
         self.current, self.fixture_outcomes = fixtures.fixtures()
         self.identity = model.Identity(self.current.title, self.current.authors, self.current.identifiers)
         self.owner = QObject()
+        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(self.executor.shutdown, wait=True, cancel_futures=True)
 
     def source(self, name, behavior):
         plugin = FlakySource(name, behavior)
@@ -108,7 +111,13 @@ class FailureTests(unittest.TestCase):
 
     def dialog(self, outcomes=()):
         dialog = dialog_module.MetadataMergeDialog(self.current, outcomes, total_sources=len(outcomes))
-        dialog.retry_requested.connect(lambda kind, name: ui.start_retry(self.owner, dialog, kind, name, timeout=3))
+
+        def worker(kind, identity, names, abort, outcome_cb, cover_cb):
+            fetch.fetch_source(identity, names[0], covers=kind == 'retry-cover', abort=abort, timeout=3,
+                               progress_cb=outcome_cb, cover_cb=cover_cb)
+
+        dialog.retry_requested.connect(lambda kind, name: ui.start_retry(
+            self.owner, dialog, kind, name, worker=worker, submit=self.executor.submit, busy=fetch.source_busy))
         self.addCleanup(dialog.close)
         dialog.show()
         QApplication.processEvents()
@@ -248,7 +257,7 @@ class FailureTests(unittest.TestCase):
             seen.append((identity.identifiers, name, covers))
             progress_cb(model.SourceOutcome(name, model.Status.EMPTY))
 
-        with patch.object(ui, 'fetch_source', fake_fetch_source):
+        with patch.object(fetch, 'fetch_source', fake_fetch_source):
             dialog.request_retry('cover', 'Covers')
             wait_until(lambda: not dialog.retrying)
         self.assertEqual(seen, [({'isbn': '1111111111'}, 'Covers', True)])

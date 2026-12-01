@@ -1,0 +1,196 @@
+"""Run with calibre-debug -e and the built plugin installed in the isolated profile."""
+
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Lock, enumerate as threads
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from calibre.db.legacy import LibraryDatabase
+from calibre.ebooks.metadata.book.base import Metadata
+from calibre.gui2 import Application
+from calibre_plugins.calibre_metadata_merge import config, model, ui, worker_process, MetadataMergePlugin
+from qt.core import QApplication, QObject, QWidget
+
+
+SOURCE = 'M8 fixture'
+CAPABILITIES = {'identify': [SimpleNamespace(name=SOURCE)], 'cover': []}
+
+
+class Action(QObject):
+    apply_review = ui.MetadataMergeAction.apply_review
+
+
+def wait_until(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        QApplication.processEvents()
+        if condition():
+            return
+        time.sleep(0.01)
+    raise AssertionError('Timed out waiting for the review')
+
+
+def process_is_live(pid):
+    try:
+        state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
+    except FileNotFoundError:
+        return False
+    return state != 'Z'
+
+
+class ReviewQueueTests(unittest.TestCase):
+    def setUp(self):
+        location = self.enterContext(TemporaryDirectory(prefix='m8-library-', dir=Path.home() / 'calibre-dev'))
+        self.db = LibraryDatabase(location)
+        self.addCleanup(self.db.close)
+        self.ids = [self.db.new_api.create_book_entry(Metadata(f'Book {n}', ['Author'])) for n in (1, 2, 3)]
+        self.gui = QWidget()
+        self.addCleanup(self.gui.close)
+        self.gui.current_db = self.db
+        self.refresh = Mock()
+        self.gui.iactions = {'Edit Metadata': SimpleNamespace(refresh_books_after_metadata_edit=self.refresh)}
+        self.action = Action()
+        self.action.gui = self.gui
+        self.action.dialogs = set()
+        self.gui.library_view = SimpleNamespace(get_selected_ids=lambda: self.ids)
+        self.gui.current_view = lambda: self.gui.library_view
+        self.prefs = self.enterContext(patch.object(ui, 'prefs', config.JSONConfig('plugins/m8-test-review')))
+        self.prefs.defaults.update(config.prefs.defaults)
+        self.prefs.clear()
+        self.enterContext(patch.object(ui, 'enabled_sources', side_effect=CAPABILITIES.__getitem__))
+        self.addCleanup(self.close)
+
+    @property
+    def page(self):
+        return next(iter(self.action.dialogs))
+
+    def show(self):
+        ui.MetadataMergeAction.show_dialog(self.action)
+        return self.page.review_queue
+
+    def close(self):
+        if self.action.dialogs:
+            self.page.close()
+        QApplication.processEvents()
+
+    def test_three_books_prefetch_previous_apply_and_restore_layout(self):
+        calls = []
+        lock = Lock()
+
+        def fetch(kind, identity, names, *, abort, outcome_cb, cover_cb, **kwargs):
+            if kind == 'identify':
+                with lock:
+                    calls.append(identity.title)
+                outcome_cb(model.SourceOutcome(SOURCE, model.Status.OK,
+                                               [model.SourceResult(SOURCE, identity.title, ['Author'])]))
+
+        with patch.object(ui, 'fetch_in_worker', side_effect=fetch):
+            queue = self.show()
+            one = self.page
+            wait_until(lambda: not one.fetching and not queue.pages[1].fetching)
+            self.assertCountEqual(calls, ['Book 1', 'Book 2'])
+            self.assertFalse(one.previous.isEnabled())
+            one.resize(1370, 770)
+            one.grid.setColumnWidth(2, 333)
+            one.grid.render()
+            self.assertEqual(one.grid.columnWidth(2), 333)
+            one.state.set_manual('publisher', 'Kept draft')
+            one.next.click()
+            two = self.page
+            self.assertIn('Book 2 of 3', two.heading.text())
+            self.assertEqual(two.grid.columnWidth(2), 333)
+            self.assertEqual(two.grid.column_keys[1], 'source:' + SOURCE)
+            wait_until(lambda: not queue.pages[2].fetching)
+            self.assertIn('Book 3', calls)
+            two.previous.click()
+            self.assertIs(self.page, one)
+            self.assertEqual(one.state.fields['publisher'].value, 'Kept draft')
+            one.apply_next.click()
+            self.assertIs(self.page, two)
+            self.refresh.assert_called_once_with([self.ids[0]])
+            self.assertEqual(self.db.new_api.get_metadata(self.ids[0]).publisher, 'Kept draft')
+            self.assertFalse(self.db.new_api.get_metadata(self.ids[1]).publisher)
+            two.previous.click()
+            self.assertEqual(self.page.current.publisher, 'Kept draft')
+            self.page.next.click()
+            self.page.next.click()
+            self.assertIn('Book 3 of 3', self.page.heading.text())
+            self.assertFalse(self.page.next.isEnabled())
+            size = self.page.size()
+            self.page.apply_next.click()
+            self.assertFalse(self.action.dialogs)
+            self.show()
+            wait_until(lambda: not self.page.fetching)
+            self.assertEqual(self.page.size(), size)
+            self.assertEqual(self.page.grid.columnWidth(2), 333)
+            self.close()
+
+    def test_customization_defaults_and_per_source_timeout(self):
+        plugins = [SimpleNamespace(name=name) for name in (SOURCE, 'Extra')]
+        plugin = MetadataMergePlugin(None)
+        self.assertTrue(plugin.is_customizable())
+        with patch.object(config, 'prefs', self.prefs), patch.object(config, 'metadata_plugins', return_value=plugins):
+            widget = plugin.config_widget()
+            self.assertTrue(widget.use_enabled.isChecked())
+            self.assertFalse(widget.rows[SOURCE][0].isEnabled())
+            widget.use_enabled.setChecked(False)
+            widget.rows['Extra'][0].setChecked(False)
+            widget.rows[SOURCE][1].setValue(12)
+            plugin.save_settings(widget)
+            self.assertEqual(self.prefs['sources'], [SOURCE])
+            self.assertEqual(self.prefs['timeouts'], {SOURCE: 12})
+            reopened = plugin.config_widget()
+            self.assertFalse(reopened.rows['Extra'][0].isChecked())
+            self.assertEqual(reopened.rows[SOURCE][1].value(), 12)
+        with patch.object(ui, 'fetch_in_worker') as worker, patch.object(ui, 'enabled_sources',
+                side_effect=lambda kind: plugins if kind == 'identify' else []):
+            self.show()
+            wait_until(lambda: not self.page.fetching)
+            calls = [call for call in worker.call_args_list if call.args[0] == 'identify']
+            self.assertEqual(len(calls), 2)
+            for call in calls:
+                self.assertEqual(call.args[2], (SOURCE,))
+                self.assertEqual(call.kwargs['timeouts'], {SOURCE: 12})
+            self.close()
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
+    def test_close_joins_running_prefetch_retry_and_their_process_trees(self):
+        fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
+        directory = self.enterContext(TemporaryDirectory(prefix='m8-worker-test-'))
+        bootstrap = ('import runpy\n'
+                     f'runpy.run_path({str(fixture)!r})["register"](d, {directory!r})\n'
+                     'run(d)')
+        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        seen = Path(directory)
+        baseline = set(threads())
+        with patch.object(worker_process, 'WORKER', command):
+            queue = self.show()
+            first = self.page
+            wait_until(lambda: not first.fetching and (seen / 'prefetch').exists())
+            outcome = first.outcomes[SOURCE]
+            self.assertEqual(outcome.error, 'HTTP 403', outcome.log)
+            self.assertIn('Fixture initial failure', outcome.log)
+            viewer = first.show_log('metadata', SOURCE)
+            viewer.retry.click()
+            wait_until(lambda: (seen / 'retry').exists())
+            process_ids = [int(pid) for name in ('prefetch', 'retry') for pid in (seen / name).read_text().split()]
+            self.assertEqual(len(process_ids), 4)
+            self.assertTrue(all(map(process_is_live, process_ids)), process_ids)
+            active = [t for t in threads() if t not in baseline and t.name.startswith('MetadataMerge-review')]
+            self.assertEqual(len(active), 2)
+            self.close()
+            self.assertTrue(queue.closed)
+            self.assertTrue(first.abort.is_set())
+            self.assertFalse(any(t.is_alive() for t in active))
+            self.assertFalse(any(map(process_is_live, process_ids)), process_ids)
+            self.assertEqual(first.outcomes[SOURCE].status, model.Status.ERROR)
+
+
+if __name__ == '__main__':
+    app = QApplication.instance() or Application([])
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ReviewQueueTests))
+    raise SystemExit(not result.wasSuccessful())

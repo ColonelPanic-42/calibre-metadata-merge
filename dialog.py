@@ -12,13 +12,14 @@ from .model import ResultState, SourceResult, Status, failure_chips
 
 class MetadataMergeDialog(QDialog):
     apply_requested = pyqtSignal()
+    navigate = pyqtSignal(int)
     # (kind, source name); kind is 'metadata' or 'cover'. The handler calls
     # retry_started or retry_refused.
     retry_requested = pyqtSignal(str, str)
 
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
                  book_number=1, book_count=1, lang_name=lambda code: code, abort=None,
-                 current_cover=None, language_ok=None, book_dir=None):
+                 current_cover=None, language_ok=None, column_widths=None, book_dir=None):
         super().__init__(parent)
         self.abort = abort if abort is not None else Event()
         self.current = current or SourceResult('Current', '')
@@ -44,7 +45,7 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(self.status)
         layout.addWidget(QLabel('Click a value to select it · Click a column heading to take all · Double-click Result or press F2 to edit', self))
         layout.addWidget(QLabel('Toggle tags · Click Result chips to remove them · Type new tags or identifiers and press Enter · Append comments with + or Shift-click', self))
-        self.grid = MetadataGrid(self.state, lang_name, self, language_ok)
+        self.grid = MetadataGrid(self.state, lang_name, self, language_ok, column_widths)
         self.grid.book_dir = book_dir  # comment images load only from here
         layout.addWidget(self.grid, 1)
         self.covers = CoverStrip(self.state, current_cover, self)
@@ -54,8 +55,15 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(self.chips)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         self.previous = self.buttons.addButton('Previous', QDialogButtonBox.ButtonRole.ActionRole)
-        self.previous.setEnabled(False)
-        self.apply_next = self.buttons.addButton('Apply', QDialogButtonBox.ButtonRole.ActionRole)
+        self.previous.setEnabled(book_number > 1)
+        self.previous.clicked.connect(lambda: self.navigate.emit(-1))
+        self.next = self.buttons.addButton('Next', QDialogButtonBox.ButtonRole.ActionRole)
+        self.next.setEnabled(book_number < book_count)
+        self.next.clicked.connect(lambda: self.navigate.emit(1))
+        self.next.setVisible(book_count > 1)
+        self.previous.setVisible(book_count > 1)
+        self.apply_next = self.buttons.addButton('Apply and next' if book_number < book_count else 'Apply',
+                                               QDialogButtonBox.ButtonRole.ActionRole)
         self.apply_next.clicked.connect(self.request_apply)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)

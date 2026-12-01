@@ -1,9 +1,9 @@
-from threading import Event, Thread
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from threading import Event
 import traceback
 
 from qt.core import QObject, Qt, pyqtSignal
-from calibre.customize.ui import metadata_plugins
-from calibre.ebooks.metadata.sources.update import update_sources
 from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name, lang_map
@@ -11,8 +11,10 @@ from calibre.utils.localization import calibre_langcode_to_name, lang_map
 from .dialog import MetadataMergeDialog
 from .apply import apply_plan, book_folder, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
-from .fetch import fetch_all, fetch_covers, fetch_source, safe_patch_plugins, source_busy
+from .config import enabled_sources, prefs
+from .fetch import safe_patch_plugins
 from .model import Identity, SourceOutcome, Status, merge_identifiers_for_covers
+from .worker_process import fetch_in_worker
 
 
 class FetchSignals(QObject):
@@ -29,14 +31,13 @@ BUSY_MESSAGE = ('An earlier request to this source is still running in the backg
                 'timed-out attempt, or its cover download). Try again when it has finished.')
 
 
-def start_retry(owner, dialog, kind, name, timeout=60):
-    """Re-run one source for an open review on a daemon thread; results arrive by queued signals."""
+def start_retry(owner, dialog, kind, name, *, submit, worker, busy=None):
     if dialog.closed or (kind, name) in dialog.retrying:
         return
     if dialog.fetching:
         dialog.retry_refused(kind, name, FETCHING_MESSAGE)
         return
-    if source_busy(name):
+    if busy is not None and busy(name):
         dialog.retry_refused(kind, name, BUSY_MESSAGE)
         return
     covers = kind == 'cover'
@@ -62,16 +63,169 @@ def start_retry(owner, dialog, kind, name, timeout=60):
 
     def run():
         try:
-            fetch_source(identity, name, covers=covers, abort=abort, timeout=timeout,
-                         progress_cb=lambda o: emit(o) if not abort.is_set() else None,
-                         cover_cb=(lambda c: signals.cover.emit(c) if not abort.is_set() else None) if covers else None)
+            outcomes = []
+            cover_cb = (lambda c: signals.cover.emit(c) if not abort.is_set() else None) if covers else None
+            worker('retry-' + kind, identity, (name,), abort, outcomes.append, cover_cb)
+            if not abort.is_set() and outcomes:
+                emit(outcomes[-1])
         except Exception as err:
             if not abort.is_set():
                 emit(SourceOutcome(name, Status.ERROR, log=traceback.format_exc(), error=str(err)[:200] or type(err).__name__))
         finally:
             signals.done.emit()
 
-    Thread(target=run, name=f'MetadataMerge-retry-{name}', daemon=True).start()
+    submit(run)
+
+
+class ReviewQueue(QObject):
+    def __init__(self, action, book_ids):
+        super().__init__(action)
+        self.action = action
+        self.db = action.gui.current_db
+        self.book_ids = tuple(book_ids)
+        self.position = 0
+        self.pages = {}
+        self.closed = False
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='MetadataMerge-review')
+        self.widths = dict(prefs['column_widths'])
+        self.size = prefs['size']
+        self.timeouts = dict(prefs['timeouts'])
+        self.worker = partial(fetch_in_worker, timeouts=self.timeouts)
+        safe_patch_plugins()
+        selection = prefs['sources']
+        self.sources = {cap: tuple(p.name for p in enabled_sources(cap) if selection is None or p.name in selection)
+                        for cap in ('identify', 'cover')}
+
+    def prepare(self, index):
+        if index in self.pages:
+            return self.pages[index]
+        book_id = self.book_ids[index]
+        current = read_current(self.db, book_id)
+        abort = Event()
+        dialog = MetadataMergeDialog(current, parent=self.action.gui, total_sources=len(self.sources['identify']),
+                                     book_number=index + 1, book_count=len(self.book_ids),
+                                     lang_name=calibre_langcode_to_name, abort=abort,
+                                     current_cover=read_cover(self.db, book_id),
+                                     language_ok=lambda code: code in lang_map(), column_widths=self.widths,
+                                     book_dir=book_folder(self.db, book_id))
+        dialog.book_id = book_id
+        dialog.source_order = self.sources['identify']
+        dialog.fetching = True
+        dialog.db = self.db
+        dialog.review_queue = self
+        dialog.apply_requested.connect(lambda: self.action.apply_review(dialog, self.db, book_id))
+        dialog.retry_requested.connect(lambda kind, name: start_retry(
+            self, dialog, kind, name, submit=self.executor.submit, worker=self.fetch))
+        dialog.navigate.connect(lambda offset: self.show(self.position + offset))
+        dialog.finished.connect(self.close)
+        signals = FetchSignals(self)
+        signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
+        signals.cover_started.connect(dialog.start_covers, Qt.ConnectionType.QueuedConnection)
+        signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
+        signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
+        signals.done.connect(dialog.fetch_finished, Qt.ConnectionType.QueuedConnection)
+        signals.done.connect(signals.deleteLater)
+        self.pages[index] = dialog
+        self.executor.submit(self.download, current, signals, abort, index == 0)
+        return dialog
+
+    def fetch(self, kind, identity, names, abort, outcome_cb, cover_cb=None, refresh_sources=False):
+        self.worker(kind, identity, names, abort=abort, outcome_cb=outcome_cb,
+                    cover_cb=cover_cb, refresh_sources=refresh_sources)
+
+    def download(self, current, signals, abort, refresh_sources):
+        identifiers = current.identifiers
+        try:
+            for kind, emit in (('identify', signals.outcome.emit), ('cover', signals.cover_outcome.emit)):
+                if abort.is_set():
+                    break
+                names = self.sources[kind]
+                outcomes = {}
+
+                def outcome(value):
+                    if not abort.is_set():
+                        outcomes[value.source_name] = value
+                        emit(value)
+
+                if kind == 'cover':
+                    signals.cover_started.emit(len(names))
+                identity = Identity(current.title, current.authors, identifiers)
+                try:
+                    self.fetch(kind, identity, names, abort, outcome,
+                               signals.cover.emit if kind == 'cover' else None,
+                               refresh_sources=refresh_sources and kind == 'identify')
+                except Exception:
+                    detail = traceback.format_exc()
+                    for name in names:
+                        if name not in outcomes:
+                            outcome(SourceOutcome(name, Status.ERROR, log=detail, error='metadata worker failed'))
+                if kind == 'identify':
+                    identifiers = merge_identifiers_for_covers(
+                        identifiers, [outcomes[name] for name in names if name in outcomes and outcomes[name].status == Status.OK])
+        finally:
+            signals.done.emit()
+
+    def show(self, index=0):
+        if self.closed or not 0 <= index < len(self.book_ids):
+            return
+        previous = next(iter(self.action.dialogs), None)
+        try:
+            dialog = self.prepare(index)
+        except Exception as err:
+            error_dialog(self.action.gui, 'Metadata Merge', 'Could not read a book from the review queue.',
+                         det_msg=str(err), show=True)
+            self.close()
+            return
+        if previous is not None and previous is not dialog:
+            self.size = (previous.width(), previous.height())
+            for viewer in previous.log_dialogs.values():
+                viewer.hide()
+            previous.hide()
+        self.position = index
+        self.action.dialogs.clear()
+        self.action.dialogs.add(dialog)
+        if self.size:
+            available = dialog.screen().availableGeometry()
+            dialog.resize(min(self.size[0], available.width()), min(self.size[1], available.height()))
+        dialog.grid.restore_widths()
+        dialog.show()
+        if index + 1 < len(self.book_ids):
+            try:
+                self.prepare(index + 1)
+            except Exception:
+                pass  # If the user opens this book, show the read error then.
+
+    def applied(self, dialog):
+        if self.position == len(self.book_ids) - 1:
+            dialog.accept()
+            return
+        self.pages.pop(self.position)
+        dialog.abort.set()
+        # Navigation hides the old page and displays the prefetched page. If
+        # revisited, an applied book must be read again from the library.
+        self.show(self.position + 1)
+        dialog.closed = True
+        dialog.deleteLater()
+
+    def close(self, *_):
+        if self.closed:
+            return
+        self.closed = True
+        for page in self.pages.values():
+            page.abort.set()
+        self.executor.shutdown(wait=True, cancel_futures=True)
+        dialog = next(iter(self.action.dialogs), None)
+        self.action.dialogs.clear()
+        if dialog is not None:
+            with prefs:
+                prefs['size'] = [dialog.width(), dialog.height()]
+                prefs['column_widths'] = self.widths
+        for page in self.pages.values():
+            page.closed = True
+            page.hide()
+            page.deleteLater()
+        self.pages.clear()
+        self.deleteLater()
 
 
 class MetadataMergeAction(InterfaceAction):
@@ -82,6 +236,10 @@ class MetadataMergeAction(InterfaceAction):
     def genesis(self):
         self.dialogs = set()
         self.qaction.triggered.connect(self.show_dialog)
+
+    def shutting_down(self):
+        if self.dialogs:
+            next(iter(self.dialogs)).reject()
 
     def show_dialog(self):
         if self.gui.current_view() is not self.gui.library_view:
@@ -95,67 +253,15 @@ class MetadataMergeAction(InterfaceAction):
             dialog.raise_()
             dialog.activateWindow()
             # Book ids repeat across libraries, so compare the library too.
-            if self.gui.current_db is not dialog.db or (ids and ids[0] != dialog.book_id):
+            review = getattr(dialog, 'review_queue', None)
+            open_ids = review.book_ids if review else (dialog.book_id,)
+            if self.gui.current_db is not dialog.db or (ids and tuple(ids) != open_ids):
                 info_dialog(self.gui, 'Metadata Merge', 'Finish or cancel the open review first.', show=True)
             return
         if not ids:
             info_dialog(self.gui, 'Metadata Merge', 'Select a book to review metadata.', show=True)
             return
-        update_sources()
-        # Apply cached source updates first: patching replaces plugin instances, so
-        # anything enumerated earlier would be stale.
-        safe_patch_plugins()
-        db = self.gui.current_db
-        current = read_current(db, ids[0])
-        sources = [p for p in metadata_plugins(['identify']) if p.is_configured()]
-        abort = Event()
-        dialog = MetadataMergeDialog(current, parent=self.gui, total_sources=len(sources),
-                                     lang_name=calibre_langcode_to_name, abort=abort,
-                                     current_cover=read_cover(db, ids[0]),
-                                     language_ok=lambda code: code in lang_map(),
-                                     book_dir=book_folder(db, ids[0]))
-        dialog.book_id = ids[0]
-        dialog.source_order = tuple(p.name for p in sources)
-        dialog.fetching = True
-        dialog.db = db
-        dialog.apply_requested.connect(lambda: self.apply_review(dialog, db, ids[0]))
-        dialog.retry_requested.connect(lambda kind, name: start_retry(self, dialog, kind, name))
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        signals = FetchSignals(self)
-        signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
-        signals.cover_started.connect(dialog.start_covers, Qt.ConnectionType.QueuedConnection)
-        signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
-        signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
-        signals.done.connect(dialog.fetch_finished, Qt.ConnectionType.QueuedConnection)
-        signals.done.connect(signals.deleteLater)
-        self.dialogs.add(dialog)
-        dialog.finished.connect(lambda: self.dialogs.discard(dialog))
-        identity = Identity(current.title, current.authors, current.identifiers)
-
-        def finished(outcome):
-            if not abort.is_set():
-                signals.outcome.emit(outcome)
-
-        def fetch():
-            try:
-                outcomes = fetch_all(identity, sources=sources, abort=abort, progress_cb=finished)
-                if not abort.is_set():
-                    # Patch and enumerate now (not before the metadata phase) so a source
-                    # update cached during that phase is the instance that downloads.
-                    safe_patch_plugins()
-                    cover_sources = [p for p in metadata_plugins(['cover']) if p.is_configured()]
-                    identifiers = merge_identifiers_for_covers(current.identifiers,
-                                                              [o for o in outcomes if o.status == Status.OK])
-                    signals.cover_started.emit(len(cover_sources))
-                    fetch_covers(Identity(current.title, current.authors, identifiers),
-                                 sources=cover_sources, abort=abort,
-                                 progress_cb=lambda o: signals.cover_outcome.emit(o) if not abort.is_set() else None,
-                                 cover_cb=lambda c: signals.cover.emit(c) if not abort.is_set() else None)
-            finally:
-                signals.done.emit()
-
-        Thread(target=fetch, daemon=True).start()
-        dialog.show()
+        ReviewQueue(self, ids).show()
 
     def apply_review(self, dialog, db, book_id):
         if self.gui.current_db is not db:
@@ -185,4 +291,8 @@ class MetadataMergeAction(InterfaceAction):
             return
         if written:
             self.gui.iactions['Edit Metadata'].refresh_books_after_metadata_edit([book_id])
-        dialog.accept()
+        review = getattr(dialog, 'review_queue', None)
+        if review is None:
+            dialog.accept()
+        else:
+            review.applied(dialog)

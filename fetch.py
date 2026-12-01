@@ -6,6 +6,7 @@ Do not launch overlapping fetches on the same singleton source after a timeout.
 """
 
 from collections import Counter
+from collections.abc import Mapping
 import re
 import threading
 import time
@@ -102,7 +103,7 @@ def safe_patch_plugins():
 
 
 def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None):
-    if timeout <= 0:
+    if not isinstance(timeout, Mapping) and timeout <= 0:
         raise ValueError('timeout must be positive')
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
@@ -113,6 +114,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
     payloads = [[] for _ in plugins]
 
     def supervise(index, plugin):
+        source_timeout = timeout.get(plugin.name, 60) if isinstance(timeout, Mapping) else timeout
         started = time.monotonic()
         source_abort, done = Event(), Event()
         abandoned, publication_lock = Event(), Lock()
@@ -127,7 +129,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
             try:
                 if covers:
                     queue = Queue()
-                    kwargs = _kwargs(identity, timeout)
+                    kwargs = _kwargs(identity, source_timeout)
                     if plugin.can_get_multiple_covers:
                         kwargs['get_best_cover'] = False
                     download_done = Event()
@@ -151,7 +153,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                             continue
                         item = process_result(validation_log, raw)
                         with publication_lock:
-                            if item is not None and not abandoned.is_set() and not shared_abort.is_set() and time.monotonic() - started < timeout:
+                            if item is not None and not abandoned.is_set() and not shared_abort.is_set() and time.monotonic() - started < source_timeout:
                                 source, _, _, _, data = item
                                 fmt, width, height = identify_image(data)
                                 cover = CoverResult(source.name, width, height, fmt, bytes(data))
@@ -160,7 +162,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                                     cover_cb(cover)
                 else:
                     raw = identify(log, source_abort, allowed_plugins=[plugin.name],
-                                   **_kwargs(identity, timeout))
+                                   **_kwargs(identity, source_timeout))
                     junk = 0
                     for relevance, mi in enumerate(raw):
                         result = _convert(plugin.name, mi, relevance)
@@ -182,11 +184,11 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
         if not aborted:
             _acquire(plugin.name)
             Thread(target=work, name=f'MetadataMerge-{capability}-{plugin.name}', daemon=True).start()
-            while not done.wait(min(0.02, timeout)):
+            while not done.wait(min(0.02, source_timeout)):
                 if shared_abort.is_set():
                     aborted = True
                     break
-                if time.monotonic() - started >= timeout:
+                if time.monotonic() - started >= source_timeout:
                     error = 'timed out'
                     break
         if aborted or error:

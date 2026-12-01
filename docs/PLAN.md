@@ -10,6 +10,7 @@ __init__.py     InterfaceActionBase wrapper only; no GUI imports
 ui.py           InterfaceAction: action_spec, genesis, launch dialog
 config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
 fetch.py        adapter: per-source fetch in threads, per-source logs, covers
+fetch_worker.py, worker_process.py   isolated Calibre fetch processes and cancellation
 model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
 merge.py        pure: tag, identifier and comments merge operations
 textutil.py     pure: html to text, previews, value normalisation
@@ -133,6 +134,12 @@ Implementation notes (verified against v9.18.0):
 
 Acceptance: queue works with 3+ books; no thread or process left running after close; zip installs on a clean Calibre profile.
 
+Implementation notes:
+- Previous/Next preserve unapplied drafts. Apply and next writes the current book only and revisiting it reads a fresh Current snapshot. The current and next books are scheduled first; a two-slot job pool is shared by initial downloads, prefetch and retry.
+- In M8 the threaded M1 adapter runs inside a separate Calibre process per phase or retry, never inside the GUI. The dialog signals abort, cancels queued jobs and joins the pool after its workers and their process trees have stopped. M7's guard against retrying while the initial phases run still applies; abandoned M1 threads can no longer keep the GUI retry blocked after that worker exits.
+- v9.18.0 worker API: `utils/ipc/simple_worker.py:start_pipe_worker(command, env=None, priority='normal', **process_args)` returns a subprocess using Calibre's headless executable; `utils/ipc/worker.py:main` executes the command for `--pipe-worker`. The command explicitly imports `calibre.customize.ui` to initialize installed plugins. `web/automate/worker.py:start_worker` closes its browser server when stdin closes; Camoufox uses a separate process group in the same POSIX session, and a Windows Job Object (`web/automate/camoufox.py`). The plugin contains each fetch in a POSIX session or Windows Job Object. On POSIX, a plugin that intentionally daemonizes into a new session is outside that session's control.
+- v9.18.0 customization API: the wrapper returns true from `is_customizable()`, a QWidget from `config_widget()`, and saves it in `save_settings(config_widget)`; Calibre's `Plugin.do_user_config` calls the latter only on acceptance (`customize/__init__.py`). `JSONConfig` inherited context-manager semantics batch writes and commit on exit (`utils/config.py`). `metadata_plugins` yields enabled sources matching any requested capability; the adapter filters `is_configured()` separately (`customize/ui.py`).
+
 ## Out of scope
 
 Changing Calibre core, editing metadata inside book files, custom columns, undo history, Amazon sources, and anything that needs a fork.
@@ -151,7 +158,7 @@ These are from memory. Confirm each before use.
 - Bulk download internals worth reading: `calibre/gui2/metadata/bulk_download.py`, `calibre/ebooks/metadata/sources/worker.py`, and `calibre/web/automate/` (browser-based workers, camoufox, which the user's log shows failing with a missing `browserforge` module for Google Images).
 - Reference UI code: `calibre/gui2/metadata/diff.py` (CompareSingle and CompareMany; reference only, they are built for exactly two Metadata objects), `calibre/gui2/metadata/single_download.py`, `calibre/gui2/comments_editor.py`.
 - Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. M2 verifies `get_metadata(book_id)` (`db/cache.py:1503`) returns library rating on **0–10**, timezone-aware pubdate and series index defaulting to **1.0** when named (`cache.py:474–507`); `apply.read_current` converts rating to model stars. Selected ids via `gui.library_view.get_selected_ids()` (`gui2/library/views.py:1676`); refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Merge identifiers in Result before writing; the database replaces the dict with what is passed (see M5). Languages are stored as ISO 639-2 codes, not display names; display with `calibre.utils.localization.calibre_langcode_to_name(code)`.
-- GUI fetching: `ebooks.metadata.sources.update.update_sources()` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. It is safe to call before starting the fetch thread without blocking the GUI on the network. M1's `patch_plugins()` applies cached patches, separately from this updater.
+- GUI fetching: `ebooks.metadata.sources.update.update_sources(wait_for_completion=False)` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. M8 starts it in the first metadata worker, not in the GUI, so it cannot outlive the review; the best-effort update can be interrupted when the worker exits. M1's `patch_plugins()` applies cached patches before the GUI snapshots source names and independently in each fetch worker (including before cover enumeration).
 - Logging: per-source `ThreadSafeLog` from `sources.base.create_log` captured as plain text; rendered as escaped HTML by the plugin (M7), not via `HTMLStream`.
 - Threads: Python threads for fetching, results to the GUI by Qt signals only.
 
