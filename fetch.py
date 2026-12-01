@@ -114,7 +114,7 @@ def select_sources(capability, names=None):
                 sources[plugin.name] = plugin
         except Exception as err:
             sources[plugin.name] = SourceOutcome(plugin.name, Status.ERROR, log=traceback.format_exc(),
-                                                 error=str(err)[:200] or type(err).__name__)
+                                                 error=str(err)[:200] or type(err).__name__, configuration_error=True)
     return sources
 
 

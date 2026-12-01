@@ -51,6 +51,7 @@ class SourceOutcome:
     log: str = ''
     elapsed: float = 0.0
     error: str | None = None
+    configuration_error: bool = False
 
 
 @dataclass

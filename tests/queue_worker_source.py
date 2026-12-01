@@ -35,13 +35,22 @@ def register(request_dir, test_dir):
     ui._initialized_plugins.append(FixtureSource(None))
 
 
-def register_cached_source(request_dir, fail_initial=False, source_name='M8 fixture'):
+def register_cached_source(request_dir, fail_initial=False, source_name='M8 fixture', configured_flag=None):
     with (request_dir / 'request').open('rb') as stream:
         kind, *_ = pickle.load(stream)
 
     class CachedSource(Source):
         name = source_name
         capabilities = frozenset({'identify', 'cover'})
+
+        def is_configured(self):
+            if configured_flag is not None:
+                flag = Path(configured_flag)
+                if kind == 'retry-metadata':
+                    flag.touch()
+                if not flag.exists():
+                    raise ValueError('malformed source settings')
+            return super().is_configured()
 
         def identify(self, log, result_queue, abort, title=None, authors=None, **kwargs):
             if fail_initial and kind == 'identify':

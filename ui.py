@@ -94,14 +94,10 @@ class ReviewQueue(QObject):
         safe_patch_plugins()
         selection = prefs['sources']
         self.sources = {}
-        self.source_errors = {}
         for cap in ('identify', 'cover'):
-            selected = select_sources(cap, selection)
-            self.sources[cap] = tuple(selected)
-            self.source_errors[cap] = {name: value for name, value in selected.items()
-                                       if isinstance(value, SourceOutcome)}
+            self.sources[cap] = tuple(select_sources(cap, selection))
 
-    def prepare(self, index):
+    def prepare(self, index, *, prefetch=False):
         if index in self.pages:
             return self.pages[index]
         book_id = self.book_ids[index]
@@ -115,25 +111,44 @@ class ReviewQueue(QObject):
                                      book_dir=book_folder(self.db, book_id))
         dialog.book_id = book_id
         dialog.source_order = self.sources['identify']
-        dialog.fetching = True
         dialog.db = self.db
         dialog.review_queue = self
-        fetch = partial(self.fetch, caches={})
+        dialog.prefetched = prefetch
+        dialog.fetch_sources = partial(self.fetch, caches={})
         dialog.apply_requested.connect(lambda: self.action.apply_review(dialog, self.db, book_id))
         dialog.retry_requested.connect(lambda kind, name: start_retry(
-            self, dialog, kind, name, submit=self.executor.submit, worker=fetch))
+            self, dialog, kind, name, submit=self.executor.submit, worker=dialog.fetch_sources))
         dialog.navigate.connect(lambda offset: self.show(self.position + offset))
         dialog.finished.connect(self.close)
+        self.pages[index] = dialog
+        self.start_download(dialog, refresh_sources=index == 0)
+        return dialog
+
+    def start_download(self, dialog, *, refresh_sources=False, recheck=None):
+        dialog.fetching = True
         signals = FetchSignals(self)
         signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
         signals.cover_started.connect(dialog.start_covers, Qt.ConnectionType.QueuedConnection)
         signals.cover.connect(dialog.add_cover, Qt.ConnectionType.QueuedConnection)
         signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
-        signals.done.connect(dialog.fetch_finished, Qt.ConnectionType.QueuedConnection)
+        signals.done.connect(partial(self.download_finished, dialog), Qt.ConnectionType.QueuedConnection)
         signals.done.connect(signals.deleteLater)
-        self.pages[index] = dialog
-        self.executor.submit(self.download, current, signals, abort, index == 0, fetch)
-        return dialog
+        self.executor.submit(self.download, dialog.current, signals, dialog.abort, refresh_sources, dialog.fetch_sources,
+                             recheck, dict(dialog.outcomes) if recheck is not None else {})
+
+    def download_finished(self, dialog):
+        if not dialog.closed:
+            dialog.fetch_finished()
+            self.recheck_prefetch(dialog)
+
+    def recheck_prefetch(self, dialog):
+        if not dialog.prefetched or dialog.fetching or dialog not in self.action.dialogs:
+            return
+        dialog.prefetched = False
+        names = {kind: tuple(name for name, outcome in outcomes.items() if outcome.configuration_error)
+                 for kind, outcomes in (('identify', dialog.outcomes), ('cover', dialog.cover_outcomes))}
+        if any(names.values()):
+            self.start_download(dialog, recheck=names)
 
     def fetch(self, kind, identity, names, abort, outcome_cb, cover_cb=None, refresh_sources=False, *, caches):
         updated = self.worker(kind, identity, names, abort=abort, outcome_cb=outcome_cb,
@@ -141,13 +156,13 @@ class ReviewQueue(QObject):
         if updated and not abort.is_set():
             caches.update(updated)
 
-    def download(self, current, signals, abort, refresh_sources, fetch):
+    def download(self, current, signals, abort, refresh_sources, fetch, recheck, metadata):
         identifiers = current.identifiers
         try:
             for kind, emit in (('identify', signals.outcome.emit), ('cover', signals.cover_outcome.emit)):
                 if abort.is_set():
                     break
-                names = self.sources[kind]
+                names = self.sources[kind] if recheck is None else recheck[kind]
                 outcomes = {}
 
                 def outcome(value):
@@ -155,23 +170,23 @@ class ReviewQueue(QObject):
                         outcomes[value.source_name] = value
                         emit(value)
 
-                if kind == 'cover':
+                if kind == 'cover' and recheck is None:
                     signals.cover_started.emit(len(names))
-                failures = self.source_errors[kind]
-                for failure in failures.values():
-                    outcome(failure)
                 identity = Identity(current.title, current.authors, identifiers)
                 try:
-                    fetch(kind, identity, tuple(name for name in names if name not in failures), abort, outcome,
-                          signals.cover.emit if kind == 'cover' else None, refresh_sources=refresh_sources and kind == 'identify')
+                    if recheck is None or names:
+                        fetch(kind, identity, names, abort, outcome, signals.cover.emit if kind == 'cover' else None,
+                              refresh_sources=refresh_sources and kind == 'identify')
                 except Exception:
                     detail = traceback.format_exc()
                     for name in names:
                         if name not in outcomes:
                             outcome(SourceOutcome(name, Status.ERROR, log=detail, error='metadata worker failed'))
                 if kind == 'identify':
+                    metadata.update(outcomes)
                     identifiers = merge_identifiers_for_covers(
-                        identifiers, [outcomes[name] for name in names if name in outcomes and outcomes[name].status == Status.OK])
+                        identifiers, [metadata[name] for name in self.sources[kind]
+                                      if name in metadata and metadata[name].status == Status.OK])
         finally:
             signals.done.emit()
 
@@ -199,9 +214,10 @@ class ReviewQueue(QObject):
             dialog.resize(min(self.size[0], available.width()), min(self.size[1], available.height()))
         dialog.grid.restore_widths()
         dialog.show()
+        self.recheck_prefetch(dialog)
         if index + 1 < len(self.book_ids):
             try:
-                self.prepare(index + 1)
+                self.prepare(index + 1, prefetch=True)
             except Exception:
                 pass  # If the user opens this book, show the read error then.
 

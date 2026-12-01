@@ -320,18 +320,23 @@ class ReviewQueueTests(unittest.TestCase):
         unconfigured.is_configured = Mock(return_value=False)
         self.prefs['sources'] = [p.name for p in (broken, healthy, unconfigured)]
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
+        directory = self.enterContext(TemporaryDirectory())
+        configured_flag = str(Path(directory) / 'configured')
         bootstrap = ('import runpy\n'
                      f'register = runpy.run_path({str(fixture)!r})["register_cached_source"]\n'
-                     f'register(d)\nregister(d, source_name={healthy.name!r})\n'
+                     f'register(d, configured_flag={configured_flag!r})\nregister(d, source_name={healthy.name!r})\n'
                      'run(d)')
         command = worker_process.WORKER.replace('run(d)', bootstrap)
         with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'fetch_in_worker', wraps=worker_process.fetch_in_worker) as worker, \
                 patch.object(ui, 'select_sources', wraps=fetch.select_sources), \
                 patch.object(calibre_plugins_ui, '_initialized_plugins', [broken, healthy, unconfigured]):
-            self.show()
-            wait_until(lambda: not self.page.fetching)
+            queue = self.show()
+            prefetched = queue.pages[1]
+            wait_until(lambda: not self.page.fetching and not prefetched.fetching)
             self.assertEqual(set(self.page.outcomes), {broken.name, healthy.name})
             self.assertEqual(self.page.outcomes[healthy.name].status, model.Status.OK)
+            self.assertEqual(prefetched.outcomes[broken.name].status, model.Status.ERROR)
             chip = self.page.chips.button_for('metadata', broken.name)
             self.assertIn('malformed source settings', chip.text())
             chip.click()
@@ -341,6 +346,14 @@ class ReviewQueueTests(unittest.TestCase):
             viewer.retry.click()
             wait_until(lambda: self.page.outcomes[broken.name].status == model.Status.OK)
             self.assertIsNone(self.page.chips.button_for('metadata', broken.name))
+            self.page.next.click()
+            self.assertIs(self.page, prefetched)
+            wait_until(lambda: prefetched.outcomes[broken.name].status == model.Status.OK)
+            requests = [c.args[2] for c in worker.call_args_list if c.args[0] == 'identify' and c.args[1].title == 'Book 2']
+            self.assertEqual(requests[-1], (broken.name,))
+            self.page.next.click()
+            wait_until(lambda: not self.page.fetching)
+            self.assertEqual(self.page.outcomes[broken.name].status, model.Status.OK)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):
