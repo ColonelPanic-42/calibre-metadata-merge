@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import pickle
 import sys
 from tempfile import TemporaryDirectory
 from threading import Lock, enumerate as threads
@@ -10,10 +11,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
+from calibre.customize import ui as calibre_plugins_ui
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
+from calibre.ebooks.metadata.sources.base import Source
 from calibre.gui2 import Application
-from calibre_plugins.calibre_metadata_merge import config, model, ui, worker_process, MetadataMergePlugin
+from calibre_plugins.calibre_metadata_merge import config, fetch_worker, model, ui, worker_process, MetadataMergePlugin
 from qt.core import QApplication, QObject, QWidget
 
 
@@ -227,6 +230,48 @@ class ReviewQueueTests(unittest.TestCase):
             outcome = self.page.cover_outcomes[SOURCE]
             self.assertEqual(outcome.status, model.Status.EMPTY, outcome.log)
             self.assertIn('Reused cache for Book 1', outcome.log)
+
+    def test_cache_hooks_skip_unselected_sources_and_isolate_failures(self):
+        class CacheSource(Source):
+            capabilities = frozenset({'identify', 'cover'})
+
+        broken, unselected, healthy = [CacheSource(None) for _ in range(3)]
+        broken.name, unselected.name, healthy.name = 'Broken', 'Unselected', 'Healthy'
+        healthy.cache_identifier_to_cover_url('id', 'https://example.com/cover')
+        expected = healthy.dump_caches()
+        for source in (unselected, broken):
+            source.dump_caches = Mock(side_effect=ValueError('cache dump failed'))
+            source.load_caches = Mock(side_effect=ValueError('cache load failed'))
+
+        def run(kind, caches):
+            with TemporaryDirectory() as path:
+                directory = Path(path)
+                with (directory / 'request').open('wb') as stream:
+                    pickle.dump((kind, identity, names, {}, False, caches), stream)
+                fetch_worker.run(directory)
+                with (directory / '0').open('rb') as stream:
+                    return pickle.load(stream)
+
+        identity = model.Identity('Book', ['Author'], {})
+        names = (broken.name, healthy.name)
+        with patch.object(calibre_plugins_ui, '_initialized_plugins', [unselected, broken, healthy]), \
+                patch.object(fetch_worker, 'safe_patch_plugins'), \
+                patch.object(fetch_worker, 'fetch_all') as identify, \
+                patch.object(fetch_worker, 'fetch_covers') as cover, \
+                patch.object(fetch_worker.traceback, 'print_exc') as report:
+            self.assertEqual(run('identify', {}), ('done', {healthy.name: expected}))
+            identify.assert_called_once()
+            broken.dump_caches.assert_called_once_with()
+            unselected.dump_caches.assert_not_called()
+
+            healthy.cache_identifier_to_cover_url('id', 'https://example.com/stale')
+            caches = {source.name: expected for source in (unselected, broken, healthy)}
+            self.assertEqual(run('cover', caches), ('done', None))
+            cover.assert_called_once()
+            broken.load_caches.assert_called_once_with(expected)
+            unselected.load_caches.assert_not_called()
+            self.assertEqual(healthy.dump_caches(), expected)
+            self.assertEqual(report.call_count, 2)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):

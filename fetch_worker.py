@@ -3,7 +3,6 @@ import traceback
 from pathlib import Path
 from threading import Lock
 
-from calibre.ebooks.metadata.sources.base import dump_caches, load_caches
 from calibre.ebooks.metadata.sources.update import update_sources
 
 from .config import enabled_sources
@@ -49,14 +48,19 @@ def run(directory):
         if refresh_sources:
             update_sources()
         safe_patch_plugins()
-        if caches:
-            load_caches(caches)
+        capability = {'retry-metadata': 'identify', 'retry-cover': 'cover'}.get(kind, kind)
+        sources = [p for p in enabled_sources(capability) if p.name in names]
+        for source in sources:
+            if cache := caches.get(source.name):
+                try:
+                    source.load_caches(cache)
+                except Exception:
+                    traceback.print_exc()
         if kind.startswith('retry-'):
             name, = names
             fetch_source(identity, name, covers=kind == 'retry-cover', abort=abort,
                          progress_cb=outcome, cover_cb=cover, timeout=timeouts)
         else:
-            sources = [p for p in enabled_sources(kind) if p.name in names]
             available = {p.name for p in sources}
             for name in names:
                 if name not in available:
@@ -66,8 +70,13 @@ def run(directory):
                 fetch_all(identity, sources, abort=abort, progress_cb=outcome, timeout=timeouts)
             else:
                 fetch_covers(identity, sources, abort=abort, progress_cb=outcome, cover_cb=cover, timeout=timeouts)
-        if kind in ('identify', 'retry-metadata') and not abort.is_set():
-            updated_caches = {name: cache for name, cache in dump_caches().items() if name in names}
+        if capability == 'identify' and not abort.is_set():
+            updated_caches = {}
+            for source in sources:
+                try:
+                    updated_caches[source.name] = source.dump_caches()
+                except Exception:
+                    traceback.print_exc()
     except Exception:
         publish('error', traceback.format_exc())
     finally:
