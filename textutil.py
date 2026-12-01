@@ -146,6 +146,7 @@ def parse_manual(field, text, language_ok=None):
 
 BLOCK_TAGS = frozenset(('p', 'br', 'div', 'li', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
                         'blockquote', 'ul', 'ol', 'tr', 'table', 'pre'))
+CELL_TAGS = frozenset(('td', 'th'))
 PREVIEW_LIMIT = 120
 
 
@@ -160,6 +161,8 @@ class _CommentText(HTMLParser):
             self.skip += 1
         elif tag in BLOCK_TAGS:
             self.parts.append('\n')
+        elif tag in CELL_TAGS:
+            self.parts.append(' ')
 
     def handle_startendtag(self, tag, attrs):
         if tag in BLOCK_TAGS:
@@ -170,6 +173,8 @@ class _CommentText(HTMLParser):
             self.skip = max(0, self.skip - 1)
         elif tag in BLOCK_TAGS:
             self.parts.append('\n')
+        elif tag in CELL_TAGS:
+            self.parts.append(' ')
 
     def handle_data(self, data):
         if not self.skip:

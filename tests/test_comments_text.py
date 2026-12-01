@@ -40,6 +40,11 @@ def test_block_tags_become_lines_and_entities_decode():
     assert text.comment_text(html) == 'a\nb\nc\none\ntwo\nH1\nH6\nx & y <tag> ©'
 
 
+def test_adjacent_table_cells_stay_separate():
+    html = '<table><tr><th>Series</th><td>Murderbot</td></tr><tr><td>Book</td><td>1</td></tr></table>'
+    assert text.comment_text(html) == 'Series Murderbot\nBook 1'
+
+
 def test_whitespace_collapses_and_odd_markup_does_not_crash():
     assert text.comment_text('<p>  lots \n\t of   space </p>\n\n<p></p><p> next</p>') == 'lots of space\nnext'
     assert text.comment_text('<p>Unclosed <b>bold <i>nest</p></div></span>trailing') == 'Unclosed bold nest\ntrailing'
