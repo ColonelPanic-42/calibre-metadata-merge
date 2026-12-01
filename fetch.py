@@ -104,16 +104,17 @@ def safe_patch_plugins():
         pass
 
 
-def enabled_sources(capability, names=None):
-    sources = []
+def select_sources(capability, names=None):
+    sources = {}
     for plugin in metadata_plugins([capability]):
         if names is not None and plugin.name not in names:
             continue
         try:
             if plugin.is_configured():
-                sources.append(plugin)
-        except Exception:
-            traceback.print_exc()
+                sources[plugin.name] = plugin
+        except Exception as err:
+            sources[plugin.name] = SourceOutcome(plugin.name, Status.ERROR, log=traceback.format_exc(),
+                                                 error=str(err)[:200] or type(err).__name__)
     return sources
 
 
@@ -136,7 +137,8 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
         raise ValueError('timeout must be positive')
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = list(sources) if sources is not None else enabled_sources(capability)
+    plugins = list(sources) if sources is not None else [
+        p for p in select_sources(capability).values() if not isinstance(p, SourceOutcome)]
     shared_abort = abort if abort is not None else Event()
     outcomes = [None] * len(plugins)
     payloads = [[] for _ in plugins]
@@ -282,12 +284,13 @@ def fetch_source(identity, name, covers=False, abort=None, progress_cb=None, tim
     """
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = enabled_sources(capability, (name,))
-    if not plugins:
-        outcome = SourceOutcome(name, Status.ERROR, log=f'{name} is no longer an enabled and configured '
-                                f'{capability} source, so it was not retried.\n', error='source not enabled')
+    source = select_sources(capability, (name,)).get(name)
+    if source is None or isinstance(source, SourceOutcome):
+        outcome = source if source is not None else SourceOutcome(
+            name, Status.ERROR, log=f'{name} is no longer an enabled and configured '
+            f'{capability} source, so it was not retried.\n', error='source not enabled')
         if progress_cb is not None:
             progress_cb(outcome)
         return outcome
-    outcomes, _ = _fetch(identity, plugins[:1], abort, progress_cb, timeout, covers, cover_cb)
+    outcomes, _ = _fetch(identity, [source], abort, progress_cb, timeout, covers, cover_cb)
     return outcomes[0]

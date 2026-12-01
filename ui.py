@@ -12,7 +12,7 @@ from .dialog import MetadataMergeDialog
 from .apply import apply_plan, book_folder, read_cover, read_current
 from .applyplan import plan_writes, ValidationError
 from .config import prefs
-from .fetch import enabled_sources, safe_patch_plugins
+from .fetch import safe_patch_plugins, select_sources
 from .model import Identity, SourceOutcome, Status, merge_identifiers_for_covers
 from .worker_process import fetch_in_worker
 
@@ -93,8 +93,13 @@ class ReviewQueue(QObject):
         self.worker = partial(fetch_in_worker, timeouts=self.timeouts)
         safe_patch_plugins()
         selection = prefs['sources']
-        self.sources = {cap: tuple(p.name for p in enabled_sources(cap, selection))
-                        for cap in ('identify', 'cover')}
+        self.sources = {}
+        self.source_errors = {}
+        for cap in ('identify', 'cover'):
+            selected = select_sources(cap, selection)
+            self.sources[cap] = tuple(selected)
+            self.source_errors[cap] = {name: value for name, value in selected.items()
+                                       if isinstance(value, SourceOutcome)}
 
     def prepare(self, index):
         if index in self.pages:
@@ -152,10 +157,13 @@ class ReviewQueue(QObject):
 
                 if kind == 'cover':
                     signals.cover_started.emit(len(names))
+                failures = self.source_errors[kind]
+                for failure in failures.values():
+                    outcome(failure)
                 identity = Identity(current.title, current.authors, identifiers)
                 try:
-                    fetch(kind, identity, names, abort, outcome, signals.cover.emit if kind == 'cover' else None,
-                          refresh_sources=refresh_sources and kind == 'identify')
+                    fetch(kind, identity, tuple(name for name in names if name not in failures), abort, outcome,
+                          signals.cover.emit if kind == 'cover' else None, refresh_sources=refresh_sources and kind == 'identify')
                 except Exception:
                     detail = traceback.format_exc()
                     for name in names:

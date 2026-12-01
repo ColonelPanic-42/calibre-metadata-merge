@@ -16,7 +16,7 @@ from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.sources.base import Source
 from calibre.gui2 import Application
-from calibre_plugins.calibre_metadata_merge import config, fetch_worker, model, ui, worker_process, MetadataMergePlugin
+from calibre_plugins.calibre_metadata_merge import config, fetch, fetch_worker, model, ui, worker_process, MetadataMergePlugin
 from qt.core import QApplication, QObject, QWidget
 
 
@@ -65,7 +65,8 @@ class ReviewQueueTests(unittest.TestCase):
         self.prefs = self.enterContext(patch.object(ui, 'prefs', config.JSONConfig('plugins/m8-test-review')))
         self.prefs.defaults.update(config.prefs.defaults)
         self.prefs.clear()
-        self.enterContext(patch.object(ui, 'enabled_sources', side_effect=lambda cap, names: CAPABILITIES[cap]))
+        self.enterContext(patch.object(ui, 'select_sources',
+                                       side_effect=lambda cap, names: {p.name: p for p in CAPABILITIES[cap]}))
         self.addCleanup(self.close)
 
     @property
@@ -153,8 +154,8 @@ class ReviewQueueTests(unittest.TestCase):
             reopened = plugin.config_widget()
             self.assertFalse(reopened.rows['Extra'][0].isChecked())
             self.assertEqual(reopened.rows[SOURCE][1].value(), 12)
-        with patch.object(ui, 'fetch_in_worker') as worker, patch.object(ui, 'enabled_sources',
-                side_effect=lambda kind, names: [p for p in plugins if p.name in names] if kind == 'identify' else []):
+        with patch.object(ui, 'fetch_in_worker') as worker, patch.object(ui, 'select_sources',
+                side_effect=lambda kind, names: {p.name: p for p in plugins if p.name in names} if kind == 'identify' else {}):
             self.show()
             wait_until(lambda: not self.page.fetching)
             calls = [call for call in worker.call_args_list if call.args[0] == 'identify']
@@ -197,7 +198,7 @@ class ReviewQueueTests(unittest.TestCase):
                      'run(d)')
         command = worker_process.WORKER.replace('run(d)', bootstrap)
         with patch.object(worker_process, 'WORKER', command), \
-                patch.object(ui, 'enabled_sources', return_value=CAPABILITIES['identify']):
+                patch.object(ui, 'select_sources', return_value={SOURCE: CAPABILITIES['identify'][0]}):
             queue = self.show()
             wait_until(lambda: not self.page.fetching and not queue.pages[1].fetching)
             for index in (0, 1):
@@ -218,7 +219,7 @@ class ReviewQueueTests(unittest.TestCase):
                      'run(d)')
         command = worker_process.WORKER.replace('run(d)', bootstrap)
         with patch.object(worker_process, 'WORKER', command), \
-                patch.object(ui, 'enabled_sources', return_value=CAPABILITIES['identify']):
+                patch.object(ui, 'select_sources', return_value={SOURCE: CAPABILITIES['identify'][0]}):
             self.show()
             wait_until(lambda: not self.page.fetching)
             self.assertEqual(self.page.outcomes[SOURCE].status, model.Status.ERROR)
@@ -297,12 +298,49 @@ class ReviewQueueTests(unittest.TestCase):
         with patch.object(calibre_plugins_ui, '_initialized_plugins', [unselected, broken, healthy]):
             initial = run('identify', (healthy.name, broken.name))
             retry = run('retry-metadata', (healthy.name,))
+            failed_retry = run('retry-metadata', (broken.name,))
             unselected.is_configured.assert_not_called()
-            broken.is_configured.assert_called_once_with()
+            self.assertEqual(broken.is_configured.call_args_list, [call(), call()])
             self.assertEqual([(k, o.source_name, o.status) for k, o in initial[:-1]],
                              [('outcome', broken.name, model.Status.ERROR), ('outcome', healthy.name, model.Status.OK)])
             self.assertEqual([(k, o.source_name, o.status) for k, o in retry[:-1]],
                              [('outcome', healthy.name, model.Status.OK)])
+            for event in (initial[0], failed_retry[0]):
+                self.assertEqual(event[0], 'outcome')
+                self.assertEqual(event[1].error, 'broken configuration')
+                self.assertIn('ValueError: broken configuration', event[1].log)
+
+    def test_configuration_exception_has_a_failure_chip_log_and_retry(self):
+        class TestSource(Source):
+            capabilities = frozenset({'identify'})
+
+        broken, healthy, unconfigured = [TestSource(None) for _ in range(3)]
+        broken.name, healthy.name, unconfigured.name = SOURCE, 'Healthy fixture', 'Unconfigured fixture'
+        broken.is_configured = Mock(side_effect=ValueError('malformed source settings'))
+        unconfigured.is_configured = Mock(return_value=False)
+        self.prefs['sources'] = [p.name for p in (broken, healthy, unconfigured)]
+        fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
+        bootstrap = ('import runpy\n'
+                     f'register = runpy.run_path({str(fixture)!r})["register_cached_source"]\n'
+                     f'register(d)\nregister(d, source_name={healthy.name!r})\n'
+                     'run(d)')
+        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'select_sources', wraps=fetch.select_sources), \
+                patch.object(calibre_plugins_ui, '_initialized_plugins', [broken, healthy, unconfigured]):
+            self.show()
+            wait_until(lambda: not self.page.fetching)
+            self.assertEqual(set(self.page.outcomes), {broken.name, healthy.name})
+            self.assertEqual(self.page.outcomes[healthy.name].status, model.Status.OK)
+            chip = self.page.chips.button_for('metadata', broken.name)
+            self.assertIn('malformed source settings', chip.text())
+            chip.click()
+            viewer = self.page.log_dialogs[('metadata', broken.name)]
+            self.assertIn('ValueError: malformed source settings', viewer.browser.toPlainText())
+            self.assertTrue(viewer.retry.isEnabled())
+            viewer.retry.click()
+            wait_until(lambda: self.page.outcomes[broken.name].status == model.Status.OK)
+            self.assertIsNone(self.page.chips.button_for('metadata', broken.name))
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):

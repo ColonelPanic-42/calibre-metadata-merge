@@ -5,7 +5,7 @@ from threading import Lock
 
 from calibre.ebooks.metadata.sources.update import update_sources
 
-from .fetch import enabled_sources, fetch_all, fetch_covers, fetch_source, safe_patch_plugins
+from .fetch import fetch_all, fetch_covers, safe_patch_plugins, select_sources
 from .model import SourceOutcome, Status
 
 
@@ -48,27 +48,28 @@ def run(directory):
             update_sources()
         safe_patch_plugins()
         capability = {'retry-metadata': 'identify', 'retry-cover': 'cover'}.get(kind, kind)
-        sources = enabled_sources(capability, names)
+        selected = select_sources(capability, names)
+        sources = []
+        for name in names:
+            source = selected.get(name)
+            if source is None:
+                suffix = ', so it was not retried.' if kind.startswith('retry-') else '.'
+                outcome(SourceOutcome(name, Status.ERROR, error='source not enabled',
+                                      log=f'{name} is no longer an enabled and configured {capability} source{suffix}'))
+            elif isinstance(source, SourceOutcome):
+                outcome(source)
+            else:
+                sources.append(source)
         for source in sources:
             if cache := caches.get(source.name):
                 try:
                     source.load_caches(cache)
                 except Exception:
                     traceback.print_exc()
-        if kind.startswith('retry-'):
-            name, = names
-            fetch_source(identity, name, covers=kind == 'retry-cover', abort=abort,
-                         progress_cb=outcome, cover_cb=cover, timeout=timeouts)
+        if capability == 'identify':
+            fetch_all(identity, sources, abort=abort, progress_cb=outcome, timeout=timeouts)
         else:
-            available = {p.name for p in sources}
-            for name in names:
-                if name not in available:
-                    outcome(SourceOutcome(name, Status.ERROR, error='source not enabled',
-                                          log=f'{name} is no longer an enabled and configured {kind} source.'))
-            if kind == 'identify':
-                fetch_all(identity, sources, abort=abort, progress_cb=outcome, timeout=timeouts)
-            else:
-                fetch_covers(identity, sources, abort=abort, progress_cb=outcome, cover_cb=cover, timeout=timeouts)
+            fetch_covers(identity, sources, abort=abort, progress_cb=outcome, cover_cb=cover, timeout=timeouts)
         if capability == 'identify' and not abort.is_set():
             updated_caches = {}
             for source in sources:

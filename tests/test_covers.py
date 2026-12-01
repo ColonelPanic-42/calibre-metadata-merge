@@ -169,7 +169,7 @@ class CoversTests(unittest.TestCase):
         with patch.object(ui, 'read_current', return_value=self.current), \
                 patch.object(ui, 'read_cover', return_value=None), \
                 patch.object(ui, 'book_folder', return_value='/library/Author/Book (1)'), \
-                patch.object(ui, 'enabled_sources', side_effect=lambda cap, names: sources[cap]), \
+                patch.object(ui, 'select_sources', side_effect=lambda cap, names: {p.name: p for p in sources[cap]}), \
                 patch.object(ui, 'fetch_in_worker', side_effect=worker), \
                 patch.object(ui, 'MetadataMergeDialog', ObservedDialog):
             ui.MetadataMergeAction.show_dialog(action)
