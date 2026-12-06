@@ -28,8 +28,7 @@ def fixture_worker(setup):
     return ('import calibre.customize.ui\n'
             'import runpy\n'
             'from calibre_plugins.calibre_metadata_merge import worker_main\n'
-            'run = worker_main.run\n'
-            'def run_with_fixture(d):\n'
+            'def run_with_fixture(d, run=worker_main.run, runpy=runpy):\n'
             + ''.join(f'    {line}\n' for line in setup.splitlines())
             + '    run(d)\n'
             'worker_main.run = run_with_fixture\n'
