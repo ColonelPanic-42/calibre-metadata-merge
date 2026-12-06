@@ -34,11 +34,13 @@ class ConfigWidget(QWidget):
             self.rows[name] = selected, timeout
 
     def save(self):
-        sources = None if self.use_enabled.isChecked() else [
-            name for name, (source, _) in self.rows.items() if source.isChecked()
-        ]
-        timeouts = {name: timeout.value() for name, (_, timeout) in self.rows.items()
-                    if timeout.value() != DEFAULT_TIMEOUT}
+        sources = None
+        if not self.use_enabled.isChecked():
+            sources = [name for name in (prefs['sources'] or ()) if name not in self.rows]
+            sources.extend(name for name, (source, _) in self.rows.items() if source.isChecked())
+        timeouts = {name: value for name, value in prefs['timeouts'].items() if name not in self.rows}
+        timeouts.update({name: timeout.value() for name, (_, timeout) in self.rows.items()
+                         if timeout.value() != DEFAULT_TIMEOUT})
         with prefs:
             prefs['sources'] = sources
             prefs['timeouts'] = timeouts

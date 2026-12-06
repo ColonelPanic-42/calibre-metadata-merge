@@ -197,6 +197,24 @@ class ReviewQueueTests(unittest.TestCase):
                 self.assertEqual(call.kwargs['timeouts'], {SOURCE: 12})
             self.close()
 
+    def test_customization_preserves_hidden_source_preferences(self):
+        hidden = SimpleNamespace(name='Disabled source')
+        visible = SimpleNamespace(name='Enabled source')
+        self.prefs['sources'] = [hidden.name, visible.name]
+        self.prefs['timeouts'] = {hidden.name: 19, visible.name: 25}
+        with patch.object(config, 'prefs', self.prefs), \
+                patch.object(config, 'metadata_plugins', return_value=[visible]) as plugins:
+            widget = config.ConfigWidget()
+            widget.rows[visible.name][0].setChecked(False)
+            widget.rows[visible.name][1].setValue(config.DEFAULT_TIMEOUT)
+            widget.save()
+            plugins.return_value = [hidden, visible]
+            reopened = config.ConfigWidget()
+            self.assertEqual((reopened.rows[hidden.name][0].isChecked(), reopened.rows[hidden.name][1].value()),
+                             (True, 19))
+            self.assertFalse(reopened.rows[visible.name][0].isChecked())
+            self.assertEqual(self.prefs['timeouts'], {hidden.name: 19})
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX process containment')
     def test_stop_ignores_obsolete_zero_sessions_and_unowned_groups(self):
         process = Mock(pid=100)
