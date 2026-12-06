@@ -93,17 +93,25 @@ class ReviewQueue(QObject):
         self.size = prefs['size']
         self.timeouts = dict(prefs['timeouts'])
         safe_patch_plugins()
-        try:
-            worker_env = env_for_metadata_jobs()
-        except Exception:
-            # Calibre checks source configuration before its worker-start error handler.
-            traceback.print_exc()
-            worker_env = {}
-        self.worker = partial(fetch_in_worker, timeouts=self.timeouts, worker_env=worker_env)
+        self.browser_env = {}
+        self.worker = partial(fetch_in_worker, timeouts=self.timeouts)
         selection = prefs['sources']
         self.sources = {}
         for cap in ('identify', 'cover'):
             self.sources[cap] = tuple(select_sources(cap, selection))
+
+    def browser_env_for(self, requests):
+        if not self.browser_env and any(
+            getattr(source, 'uses_camoufox_worker', False)
+            for capability, names in requests.items() if names
+            for source in select_sources(capability, names).values()
+        ):
+            try:
+                self.browser_env = env_for_metadata_jobs()
+            except Exception:
+                # Calibre checks source configuration before its worker-start error handler.
+                traceback.print_exc()
+        return self.browser_env
 
     def prepare(self, index, *, prefetch=False):
         if index in self.pages:
@@ -124,8 +132,7 @@ class ReviewQueue(QObject):
         dialog.prefetched = prefetch
         dialog.fetch_sources = partial(self.fetch, caches={})
         dialog.apply_requested.connect(lambda: self.action.apply_review(dialog, self.db, book_id))
-        dialog.retry_requested.connect(lambda kind, name: start_retry(
-            self, dialog, kind, name, submit=self.executor.submit, worker=dialog.fetch_sources))
+        dialog.retry_requested.connect(partial(self.retry, dialog))
         dialog.navigate.connect(lambda offset: self.show(self.position + offset))
         dialog.finished.connect(self.close)
         self.pages[index] = dialog
@@ -133,6 +140,7 @@ class ReviewQueue(QObject):
         return dialog
 
     def start_download(self, dialog, *, refresh_sources=False, recheck=None):
+        worker_env = self.browser_env_for(self.sources if recheck is None else recheck)
         dialog.fetching = True
         signals = FetchSignals(self)
         signals.outcome.connect(dialog.add_outcome, Qt.ConnectionType.QueuedConnection)
@@ -141,7 +149,8 @@ class ReviewQueue(QObject):
         signals.cover_outcome.connect(dialog.add_cover_outcome, Qt.ConnectionType.QueuedConnection)
         signals.done.connect(partial(self.download_finished, dialog), Qt.ConnectionType.QueuedConnection)
         signals.done.connect(signals.deleteLater)
-        self.executor.submit(self.download, dialog.current, signals, dialog.abort, refresh_sources, dialog.fetch_sources,
+        fetch = partial(dialog.fetch_sources, worker_env=worker_env)
+        self.executor.submit(self.download, dialog.current, signals, dialog.abort, refresh_sources, fetch,
                              recheck, dict(dialog.outcomes) if recheck is not None else {})
 
     def download_finished(self, dialog):
@@ -158,9 +167,16 @@ class ReviewQueue(QObject):
         if any(names.values()):
             self.start_download(dialog, recheck=names)
 
-    def fetch(self, kind, identity, names, abort, outcome_cb, cover_cb=None, refresh_sources=False, *, caches):
+    def retry(self, dialog, kind, name):
+        capability = 'cover' if kind == 'cover' else 'identify'
+        worker_env = self.browser_env_for({capability: (name,)})
+        start_retry(self, dialog, kind, name, submit=self.executor.submit,
+                    worker=partial(dialog.fetch_sources, worker_env=worker_env))
+
+    def fetch(self, kind, identity, names, abort, outcome_cb, cover_cb=None, refresh_sources=False, *, caches, worker_env):
         updated = self.worker(kind, identity, names, abort=abort, outcome_cb=outcome_cb,
-                              cover_cb=cover_cb, refresh_sources=refresh_sources, caches=caches.copy())
+                              cover_cb=cover_cb, refresh_sources=refresh_sources, caches=caches.copy(),
+                              worker_env=worker_env)
         if updated and not abort.is_set():
             caches.update(updated)
 

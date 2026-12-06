@@ -354,10 +354,11 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertEqual(get_ident(), gui_thread)
             return {ENV_VAR: 'fixture-browser-socket'}
 
+        source = SimpleNamespace(name=SOURCE, uses_camoufox_worker=True)
         with patch.object(worker_process, 'WORKER', command), \
                 patch.object(ui, 'env_for_metadata_jobs', side_effect=browser_environment) as browser_env, \
                 patch.object(worker_process, 'start_pipe_worker', wraps=worker_process.start_pipe_worker) as launch, \
-                patch.object(ui, 'select_sources', return_value={SOURCE: CAPABILITIES['identify'][0]}):
+                patch.object(ui, 'select_sources', return_value={SOURCE: source}):
             queue = self.show()
             wait_until(lambda: not self.page.fetching and not queue.pages[1].fetching)
             self.assertEqual(self.page.outcomes[SOURCE].status, model.Status.ERROR)
@@ -375,6 +376,54 @@ class ReviewQueueTests(unittest.TestCase):
                 env = request.kwargs['env']
                 self.assertEqual(env[ENV_VAR], 'fixture-browser-socket')
                 self.assertTrue(Path(env['METADATA_MERGE_REQUEST']).is_absolute())
+
+    def test_excluded_browser_source_does_not_start_shared_browser(self):
+        class PlainSource(Source):
+            name = SOURCE
+            capabilities = frozenset({'identify'})
+
+        class BrowserSource(Source):
+            name = 'Browser source'
+            capabilities = frozenset({'cover'})
+            uses_camoufox_worker = True
+
+        self.prefs['sources'] = [SOURCE]
+        browser = BrowserSource(None)
+        self.assertTrue(browser.is_configured())
+        with patch.object(calibre_plugins_ui, '_initialized_plugins', [PlainSource(None), browser]), \
+                patch.object(ui, 'select_sources', wraps=fetch.select_sources), \
+                patch.object(ui, 'env_for_metadata_jobs') as browser_env, \
+                patch.object(ui, 'fetch_in_worker') as worker:
+            queue = self.show()
+            wait_until(lambda: not self.page.fetching and not queue.pages[1].fetching)
+            browser_env.assert_not_called()
+            requests = [c for c in worker.call_args_list if c.args[0] == 'identify']
+            self.assertEqual(len(requests), 2)
+            for request in requests:
+                self.assertEqual(request.args[2], (SOURCE,))
+                self.assertEqual(request.kwargs['worker_env'], {})
+
+    def test_browser_start_waits_for_selected_source_to_be_configured(self):
+        class BrowserSource(Source):
+            name = SOURCE
+            capabilities = frozenset({'cover'})
+            uses_camoufox_worker = True
+
+        browser = BrowserSource(None)
+        browser.is_configured = Mock(side_effect=ValueError('broken source configuration'))
+        with patch.object(calibre_plugins_ui, '_initialized_plugins', [browser]), \
+                patch.object(ui, 'select_sources', wraps=fetch.select_sources), \
+                patch.object(ui, 'env_for_metadata_jobs', return_value={ENV_VAR: 'fixture-browser-socket'}) as browser_env, \
+                patch.object(ui, 'fetch_in_worker') as worker:
+            queue = self.show()
+            wait_until(lambda: not self.page.fetching and not queue.pages[1].fetching)
+            browser_env.assert_not_called()
+            browser.is_configured.side_effect = None
+            browser.is_configured.return_value = True
+            self.page.next.click()
+            wait_until(lambda: not queue.pages[2].fetching)
+            browser_env.assert_called_once_with()
+            self.assertEqual(worker.call_args.kwargs['worker_env'], {ENV_VAR: 'fixture-browser-socket'})
 
     def test_cache_hooks_skip_unselected_sources_and_isolate_failures(self):
         class CacheSource(Source):
@@ -526,7 +575,9 @@ class ReviewQueueTests(unittest.TestCase):
         seen = Path(directory)
         baseline = set(threads())
         shared = self.enterContext(worker_process.start_pipe_worker('import sys; sys.stdin.read()'))
+        source = SimpleNamespace(name=SOURCE, uses_camoufox_worker=True)
         with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'select_sources', side_effect=lambda cap, names: {SOURCE: source} if cap == 'identify' else {}), \
                 patch.object(ui, 'env_for_metadata_jobs', return_value={ENV_VAR: 'fixture-browser-socket'}):
             queue = self.show()
             first = self.page
