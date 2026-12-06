@@ -74,3 +74,16 @@ def test_current_refresh_preserves_explicit_replacements():
     assert s.value('title', model.RESULT) == 'New title'
     assert s.value('tags', model.RESULT) == ['Keep', 'Extra', 'Manual']
     assert s.value('comments', model.RESULT) == '<p>Downloaded</p>\n<p><br></p>\n<p>Downloaded</p>'
+
+
+def test_comment_append_remains_pending_after_a_matching_refresh():
+    current = model.SourceResult('Current', 'Book', comments='<p>Original</p>')
+    source = model.SourceResult('Source', 'Book', comments='Art')
+    s = model.ResultState(current, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.append_comments('source:Source')
+    s.append_comments('source:Source')
+    assert s.value('comments', model.RESULT) == '<p>Original</p>\n<p><br></p>\n<p>Art</p>'
+    s.refresh_current(model.SourceResult('Current', 'Book', comments='<div>Original and <b>Art</b></div>'))
+    assert s.value('comments', model.RESULT) == '<div>Original and <b>Art</b></div>'
+    s.refresh_current(model.SourceResult('Current', 'Book', comments='<p>Artful</p>'))
+    assert s.value('comments', model.RESULT) == '<p>Artful</p>\n<p><br></p>\n<p>Art</p>'

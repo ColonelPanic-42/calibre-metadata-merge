@@ -7,7 +7,7 @@ import math
 import re
 import unicodedata
 
-from .merge import comment_fragment, has_markup, normalize_identifiers
+from .merge import append_comments, comment_fragment, has_markup, normalize_identifiers
 
 
 def clean(value):
@@ -191,6 +191,17 @@ def comment_text(text):
     parser.close()
     lines = (' '.join(line.split()) for line in ''.join(parser.parts).split('\n'))
     return '\n'.join(line for line in lines if line)
+
+
+def append_missing_comment(current, incoming):
+    excerpt = ' '.join(comment_text(incoming).split())
+    if excerpt:
+        existing = ' '.join(comment_text(current).split())
+        if re.search(r'(?<!\w)' + re.escape(excerpt) + r'(?!\w)', existing):
+            return current
+    elif incoming in (current or ''):
+        return current
+    return append_comments(current, incoming)
 
 
 def clip(text, limit=PREVIEW_LIMIT):

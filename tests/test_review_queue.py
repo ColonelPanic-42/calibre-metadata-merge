@@ -200,6 +200,59 @@ class ReviewQueueTests(unittest.TestCase):
         with self.subTest(field='comments'):
             self.assertEqual(metadata.comments, '<p>Updated</p>\n<p><br></p>\n<p>Draft</p>')
 
+    def test_draft_edits_survive_matching_then_reversed_library_updates(self):
+        api = self.db.new_api
+        first = self.ids[0]
+        identifiers = {'remove': 'old', 'switch': 'old'}
+        tags = ['Remove', 'Keep']
+        api.set_field('identifiers', {first: identifiers})
+        api.set_field('tags', {first: tags})
+        with patch.object(ui, 'fetch_in_worker'):
+            self.show()
+            state = self.page.state
+            state.add_identifier('switch', 'draft')
+            state.add_identifier('add', 'draft')
+            state.remove_identifier('remove')
+            state.toggle_tag('Remove')
+            state.add_manual_chips('tags', ['Add'])
+            self.page.next.click()
+            api.set_field('identifiers', {first: {'switch': 'draft', 'add': 'draft'}})
+            api.set_field('tags', {first: ['Keep', 'add']})
+            self.page.previous.click()
+            self.assertEqual(state.value('identifiers', model.RESULT), {'switch': 'draft', 'add': 'draft'})
+            self.assertCountEqual(state.value('tags', model.RESULT), ['Keep', 'add'])
+            state.add_manual_chips('identifiers', {'later': 'draft'})
+            state.toggle_tag('Later')
+            self.page.next.click()
+            api.set_field('identifiers', {first: identifiers})
+            api.set_field('tags', {first: tags})
+            self.page.previous.click()
+            self.page.apply_next.click()
+
+        metadata = api.get_metadata(first)
+        with self.subTest(field='identifiers'):
+            self.assertEqual(metadata.identifiers, {'switch': 'draft', 'add': 'draft', 'later': 'draft'})
+        with self.subTest(field='tags'):
+            self.assertCountEqual([tag.casefold() for tag in metadata.tags], ['keep', 'add', 'later'])
+
+    def test_matching_library_comment_is_not_appended_twice(self):
+        api = self.db.new_api
+        first = self.ids[0]
+        api.set_field('comments', {first: '<p>Original</p>'})
+        with patch.object(ui, 'fetch_in_worker'):
+            self.show()
+            state = self.page.state
+            state.add_outcome(model.SourceOutcome(SOURCE, model.Status.OK, [
+                model.SourceResult(SOURCE, 'Book 1', comments='<p>Draft &amp; details</p>')]))
+            state.append_comments('source:' + SOURCE)
+            self.page.next.click()
+            matching = '<p>Updated</p><div><b>Draft</b> &amp; details</div>'
+            api.set_field('comments', {first: matching})
+            self.page.previous.click()
+            self.page.apply_next.click()
+
+        self.assertEqual(api.get_metadata(first).comments, matching)
+
     def test_customization_defaults_and_per_source_timeout(self):
         plugins = [SimpleNamespace(name=name) for name in (SOURCE, 'Extra')]
         plugin = MetadataMergePlugin(None)

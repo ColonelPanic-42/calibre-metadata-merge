@@ -159,10 +159,15 @@ class FieldValue:
     manual: bool = False
     replace_tags: bool = False
     current_appends: tuple[str, ...] = ()
+    collection_edits: dict[str, str | None] = field(default_factory=dict)
 
 
 def field_value(result, field):
     return (result.series, result.series_index) if field == 'series' else getattr(result, field)
+
+
+def collection_items(field, value):
+    return {tag.casefold(): tag for tag in value} if field == 'tags' else value
 
 
 class ResultState:
@@ -192,27 +197,45 @@ class ResultState:
         self.current = current
         self.columns[0] = Column(CURRENT, 'Current', current)
         for field, selected in self.fields.items():
-            before, draft = previous[field], selected.value
             latest = self.value(field, CURRENT)
-            if latest == before:
+            if latest == previous[field]:
                 continue
-            if selected.selected_column == CURRENT and draft == before:
-                selected.value = deepcopy(latest)
-            elif field == 'identifiers':
-                removed = before.keys() - draft.keys()
-                selected.value = {key: value for key, value in latest.items() if key not in removed}
-                selected.value.update((key, value) for key, value in draft.items() if before.get(key) != value)
-            elif field == 'tags' and not selected.replace_tags:
-                before_keys = {tag.casefold() for tag in before}
-                removed = before_keys - {tag.casefold() for tag in draft}
-                selected.value = unique_tags([
-                    *(tag for tag in latest if tag.casefold() not in removed),
-                    *(tag for tag in draft if tag.casefold() not in before_keys),
-                ])
+            if field == 'identifiers' or (field == 'tags' and not selected.replace_tags):
+                items = dict(collection_items(field, latest))
+                for key, value in selected.collection_edits.items():
+                    if value is None:
+                        items.pop(key, None)
+                    elif field == 'tags':
+                        items.setdefault(key, value)
+                    else:
+                        items[key] = value
+                selected.value = list(items.values()) if field == 'tags' else items
             elif field == 'comments' and selected.current_appends:
+                from .textutil import append_missing_comment
+
                 for fragment in selected.current_appends:
-                    latest = append_comments(latest, fragment)
+                    latest = append_missing_comment(latest, fragment)
                 selected.value = latest
+            elif selected.selected_column == CURRENT and selected.value == previous[field]:
+                selected.value = deepcopy(latest)
+
+    def edit_collection(self, field, value, column=None, *, manual=False):
+        selected = self.fields[field]
+        edits = selected.collection_edits.copy()
+        if not selected.replace_tags:
+            before = collection_items(field, selected.value)
+            after = collection_items(field, value)
+            baseline = collection_items(field, self.value(field, CURRENT))
+            for key in dict.fromkeys((*before, *after)):
+                if before.get(key) == after.get(key):
+                    continue
+                new_value = after.get(key)
+                matches_baseline = (key in after) == (key in baseline) if field == 'tags' else new_value == baseline.get(key)
+                if matches_baseline:
+                    edits.pop(key, None)
+                else:
+                    edits[key] = new_value
+        self.fields[field] = FieldValue(value, column, manual, replace_tags=selected.replace_tags, collection_edits=edits)
 
     def value(self, field, column):
         if column == RESULT:
@@ -234,8 +257,9 @@ class ResultState:
         if field == 'identifiers':
             if not value:
                 return False
-            value = merge_identifiers(self.value(field, RESULT), value)
-        elif field != 'tags' and normalized(field, value) is None:
+            self.edit_collection(field, merge_identifiers(self.value(field, RESULT), value), column)
+            return True
+        if field != 'tags' and normalized(field, value) is None:
             return False
         self.fields[field] = FieldValue(deepcopy(value), column, replace_tags=field == 'tags' and column != CURRENT)
         return True
@@ -251,15 +275,14 @@ class ResultState:
                 self.select(field, column)
 
     def toggle_tag(self, tag):
-        selected = self.fields['tags']
-        self.fields['tags'] = FieldValue(toggle_tag(selected.value, tag), None, replace_tags=selected.replace_tags)
+        self.edit_collection('tags', toggle_tag(self.value('tags', RESULT), tag))
 
     def add_identifier(self, key, value):
         selected = self.value('identifiers', RESULT)
-        self.fields['identifiers'] = FieldValue(merge_identifiers(selected, normalize_identifiers({key: value})), None)
+        self.edit_collection('identifiers', merge_identifiers(selected, normalize_identifiers({key: value})))
 
     def remove_identifier(self, key):
-        self.fields['identifiers'] = FieldValue(without_identifier(self.value('identifiers', RESULT), key), None)
+        self.edit_collection('identifiers', without_identifier(self.value('identifiers', RESULT), key))
 
     def add_manual_chips(self, field, values):
         selected = self.fields[field]
@@ -269,27 +292,34 @@ class ResultState:
             merged = merge_identifiers(selected.value, normalize_identifiers(values))
         if merged == selected.value:
             return False
-        self.fields[field] = FieldValue(merged, None, True, replace_tags=selected.replace_tags)
+        self.edit_collection(field, merged, manual=True)
         return True
 
     def identifier_alternatives(self, key, value):
         return identifier_alternatives(key, value, (self.value('identifiers', c.key) for c in self.columns))
 
     def append_comments(self, column):
+        from .textutil import append_missing_comment
+
         selected = self.fields['comments']
         fragment = self.value('comments', column)
-        merged = append_comments(selected.value, fragment)
-        if merged != selected.value:
+        if not fragment or not fragment.strip():
+            return
+        if selected.current_appends or selected.selected_column == CURRENT:
             appends = selected.current_appends
-            if appends or selected.selected_column == CURRENT:
+            if fragment not in appends:
                 appends = (*appends, fragment)
-            self.fields['comments'] = FieldValue(merged, None, current_appends=appends)
+            self.fields['comments'] = FieldValue(append_missing_comment(selected.value, fragment), None,
+                                                  current_appends=appends)
+        else:
+            self.fields['comments'] = FieldValue(append_comments(selected.value, fragment), None)
 
     def set_manual(self, field, value):
         if field == 'tags':
             value = unique_tags(value)
         elif field == 'identifiers':
-            value = normalize_identifiers(value)
+            self.edit_collection(field, normalize_identifiers(value), manual=True)
+            return
         self.fields[field] = FieldValue(deepcopy(value), None, True, replace_tags=field == 'tags')
 
     def select_cover(self, cover: CoverResult | None):
