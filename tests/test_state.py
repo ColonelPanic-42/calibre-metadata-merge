@@ -85,8 +85,12 @@ def test_comment_append_remains_pending_after_a_matching_refresh():
     s.append_comments('source:Source')
     s.append_comments('source:Source')
     assert s.value('comments', model.RESULT) == '<p>Original</p>\n<p><br></p>\n<p>Art</p>'
-    s.refresh_current(model.SourceResult('Current', 'Book', comments='<div>Original and <b>Art</b></div>'))
-    assert s.value('comments', model.RESULT) == '<div>Original and <b>Art</b></div>'
+    different_markup = '<div>Original and <b>Art</b></div>'
+    s.refresh_current(model.SourceResult('Current', 'Book', comments=different_markup))
+    assert s.value('comments', model.RESULT) == different_markup + '\n<p><br></p>\n<p>Art</p>'
+    matching = '<div>Original</div>\n<P>Art</P>'
+    s.refresh_current(model.SourceResult('Current', 'Book', comments=matching))
+    assert s.value('comments', model.RESULT) == matching
     s.refresh_current(model.SourceResult('Current', 'Book', comments='<p>Artful</p>'))
     assert s.value('comments', model.RESULT) == '<p>Artful</p>\n<p><br></p>\n<p>Art</p>'
 
@@ -94,11 +98,11 @@ def test_comment_append_remains_pending_after_a_matching_refresh():
 @pytest.mark.parametrize(('incoming', 'different_target', 'matching_target'), [
     ('<p><a href="https://example.test/new">Art</a></p>',
      '<p><a href="https://example.test/old">Art</a></p>',
-     '<div><a href="https://example.test/new"><b>Art</b></a></div>'),
+     '<div><p><a href="https://example.test/new">Art</a></p></div>'),
     ('<p>Art<img src="new.png" /></p>',
      '<p>Art<img src="old.png"></p>',
-     '<div><b>Art</b><img alt="Art" src="new.png"></div>'),
-    ('<img src="new.png" />', '<img src="old.png">', '<div><img alt="Art" src="new.png"></div>'),
+     '<div><p>Art<img src="new.png"></p></div>'),
+    ('<img src="new.png" />', '<img src="old.png">', '<div><img src="new.png"></div>'),
 ], ids=['link', 'image', 'image-only'])
 @pytest.mark.parametrize('refresh', [False, True], ids=['direct', 'refresh'])
 def test_comment_append_keeps_new_targets(incoming, different_target, matching_target, refresh):
@@ -111,3 +115,24 @@ def test_comment_append_keeps_new_targets(incoming, different_target, matching_t
     assert s.value('comments', model.RESULT) == different_target + '\n<p><br></p>\n' + incoming
     s.refresh_current(model.SourceResult('Current', 'Book', comments=matching_target))
     assert s.value('comments', model.RESULT) == matching_target
+
+
+@pytest.mark.parametrize(('incoming', 'current', 'duplicate'), [
+    ('<a href="details.html"><img src="art.png"></a>',
+     '<img src="art.png"><a href="details.html">Details</a>', False),
+    ('<p>Art <img src="./art.png" /></p>', '<p>Art <img src="art.png"></p>', True),
+    ('<p><a href="./details.html#art">More  art</a></p>',
+     '<div><p><a href="details.html#art">More art</a></p></div>', True),
+    ('<p><a href="./details.html#art">More art</a></p>',
+     '<p><a href="details.html#other">More art</a></p>', False),
+], ids=['linked-image', 'relative-image', 'relative-link', 'different-link-anchor'])
+@pytest.mark.parametrize('refresh', [False, True], ids=['direct', 'refresh'])
+def test_comment_append_compares_html_fragments(incoming, current, duplicate, refresh):
+    baseline = model.SourceResult('Current', 'Book', comments='<p>Original</p>' if refresh else current)
+    source = model.SourceResult('Source', 'Book', comments=incoming)
+    s = model.ResultState(baseline, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.append_comments('source:Source')
+    if refresh:
+        s.refresh_current(model.SourceResult('Current', 'Book', comments=current))
+    expected = current if duplicate else current + '\n<p><br></p>\n' + incoming
+    assert s.value('comments', model.RESULT) == expected

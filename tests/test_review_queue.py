@@ -246,7 +246,7 @@ class ReviewQueueTests(unittest.TestCase):
                 model.SourceResult(SOURCE, 'Book 1', comments='<p>Draft &amp; details</p>')]))
             state.append_comments('source:' + SOURCE)
             self.page.next.click()
-            matching = '<p>Updated</p><div><b>Draft</b> &amp; details</div>'
+            matching = '<p>Updated</p><div><P>Draft   &amp; details</P></div>'
             api.set_field('comments', {first: matching})
             self.page.previous.click()
             self.page.apply_next.click()

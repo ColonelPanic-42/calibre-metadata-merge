@@ -8,6 +8,7 @@ could open them (on Windows, even resolving a UNC path can contact the server).
 """
 
 import os
+import posixpath
 import re
 from urllib.parse import unquote, urlsplit
 
@@ -48,3 +49,18 @@ def book_image_path(url, book_dir, pathmod=os.path):
     folder = pathmod.normpath(book_dir)
     candidate = pathmod.normpath(pathmod.join(folder, path))
     return candidate if candidate != folder and inside(candidate, folder, pathmod) else None
+
+
+def relative_resource_key(url):
+    """Compare book-relative paths lexically without losing link queries or anchors."""
+    folder = '/book'
+    try:
+        parts = urlsplit(url)
+        path = unquote(parts.path)
+        if parts.scheme or parts.netloc or path.startswith('/') or DRIVE.match(path):
+            return None
+        resolved = book_image_path(url, folder, posixpath)
+    except ValueError:
+        return None
+    if resolved is not None:
+        return posixpath.relpath(resolved, folder), parts.query, parts.fragment
