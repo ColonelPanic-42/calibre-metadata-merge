@@ -155,9 +155,14 @@ class _CommentText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.parts = []
+        self.targets = set()
         self.skip = 0
 
+    def record_targets(self, attrs):
+        self.targets.update((name, value) for name, value in attrs if name in ('href', 'src') and value)
+
     def handle_starttag(self, tag, attrs):
+        self.record_targets(attrs)
         if tag in ('script', 'style'):
             self.skip += 1
         elif tag in BLOCK_TAGS:
@@ -166,6 +171,7 @@ class _CommentText(HTMLParser):
             self.parts.append(' ')
 
     def handle_startendtag(self, tag, attrs):
+        self.record_targets(attrs)
         if tag in BLOCK_TAGS:
             self.parts.append('\n')
 
@@ -183,21 +189,27 @@ class _CommentText(HTMLParser):
             self.parts.append(' '.join(data.split('\n')))
 
 
-def comment_text(text):
-    """Plain text of comments: block tags become line breaks, other tags are
-    dropped, entities decoded, whitespace collapsed and blank lines removed."""
+def _comment_content(text):
     parser = _CommentText()
     parser.feed(comment_fragment(text))
     parser.close()
     lines = (' '.join(line.split()) for line in ''.join(parser.parts).split('\n'))
-    return '\n'.join(line for line in lines if line)
+    return '\n'.join(line for line in lines if line), parser.targets
+
+
+def comment_text(text):
+    """Plain text of comments: block tags become line breaks, other tags are
+    dropped, entities decoded, whitespace collapsed and blank lines removed."""
+    return _comment_content(text)[0]
 
 
 def append_missing_comment(current, incoming):
-    excerpt = ' '.join(comment_text(incoming).split())
-    if excerpt:
-        existing = ' '.join(comment_text(current).split())
-        if re.search(r'(?<!\w)' + re.escape(excerpt) + r'(?!\w)', existing):
+    text, targets = _comment_content(incoming)
+    excerpt = ' '.join(text.split())
+    if excerpt or targets:
+        existing, existing_targets = _comment_content(current)
+        if targets <= existing_targets and (
+                not excerpt or re.search(r'(?<!\w)' + re.escape(excerpt) + r'(?!\w)', ' '.join(existing.split()))):
             return current
     elif incoming in (current or ''):
         return current

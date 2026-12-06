@@ -1,3 +1,5 @@
+import pytest
+
 from support import model, module
 
 
@@ -87,3 +89,25 @@ def test_comment_append_remains_pending_after_a_matching_refresh():
     assert s.value('comments', model.RESULT) == '<div>Original and <b>Art</b></div>'
     s.refresh_current(model.SourceResult('Current', 'Book', comments='<p>Artful</p>'))
     assert s.value('comments', model.RESULT) == '<p>Artful</p>\n<p><br></p>\n<p>Art</p>'
+
+
+@pytest.mark.parametrize(('incoming', 'different_target', 'matching_target'), [
+    ('<p><a href="https://example.test/new">Art</a></p>',
+     '<p><a href="https://example.test/old">Art</a></p>',
+     '<div><a href="https://example.test/new"><b>Art</b></a></div>'),
+    ('<p>Art<img src="new.png" /></p>',
+     '<p>Art<img src="old.png"></p>',
+     '<div><b>Art</b><img alt="Art" src="new.png"></div>'),
+    ('<img src="new.png" />', '<img src="old.png">', '<div><img alt="Art" src="new.png"></div>'),
+], ids=['link', 'image', 'image-only'])
+@pytest.mark.parametrize('refresh', [False, True], ids=['direct', 'refresh'])
+def test_comment_append_keeps_new_targets(incoming, different_target, matching_target, refresh):
+    current = model.SourceResult('Current', 'Book', comments='<p>Original</p>' if refresh else different_target)
+    source = model.SourceResult('Source', 'Book', comments=incoming)
+    s = model.ResultState(current, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.append_comments('source:Source')
+    if refresh:
+        s.refresh_current(model.SourceResult('Current', 'Book', comments=different_target))
+    assert s.value('comments', model.RESULT) == different_target + '\n<p><br></p>\n' + incoming
+    s.refresh_current(model.SourceResult('Current', 'Book', comments=matching_target))
+    assert s.value('comments', model.RESULT) == matching_target
