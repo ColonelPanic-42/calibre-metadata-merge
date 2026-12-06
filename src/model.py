@@ -157,6 +157,8 @@ class FieldValue:
     value: object
     selected_column: str | None = CURRENT
     manual: bool = False
+    replace_tags: bool = False
+    current_appends: tuple[str, ...] = ()
 
 
 def field_value(result, field):
@@ -186,12 +188,31 @@ class ResultState:
         return True
 
     def refresh_current(self, current):
-        following_current = [field for field, selected in self.fields.items()
-                             if selected.selected_column == CURRENT and selected.value == self.value(field, CURRENT)]
+        previous = {field: self.value(field, CURRENT) for field in FIELDS}
         self.current = current
         self.columns[0] = Column(CURRENT, 'Current', current)
-        for field in following_current:
-            self.fields[field].value = deepcopy(self.value(field, CURRENT))
+        for field, selected in self.fields.items():
+            before, draft = previous[field], selected.value
+            latest = self.value(field, CURRENT)
+            if latest == before:
+                continue
+            if selected.selected_column == CURRENT and draft == before:
+                selected.value = deepcopy(latest)
+            elif field == 'identifiers':
+                removed = before.keys() - draft.keys()
+                selected.value = {key: value for key, value in latest.items() if key not in removed}
+                selected.value.update((key, value) for key, value in draft.items() if before.get(key) != value)
+            elif field == 'tags' and not selected.replace_tags:
+                before_keys = {tag.casefold() for tag in before}
+                removed = before_keys - {tag.casefold() for tag in draft}
+                selected.value = unique_tags([
+                    *(tag for tag in latest if tag.casefold() not in removed),
+                    *(tag for tag in draft if tag.casefold() not in before_keys),
+                ])
+            elif field == 'comments' and selected.current_appends:
+                for fragment in selected.current_appends:
+                    latest = append_comments(latest, fragment)
+                selected.value = latest
 
     def value(self, field, column):
         if column == RESULT:
@@ -216,7 +237,7 @@ class ResultState:
             value = merge_identifiers(self.value(field, RESULT), value)
         elif field != 'tags' and normalized(field, value) is None:
             return False
-        self.fields[field] = FieldValue(deepcopy(value), column)
+        self.fields[field] = FieldValue(deepcopy(value), column, replace_tags=field == 'tags' and column != CURRENT)
         return True
 
     def take_all(self, column):
@@ -224,12 +245,14 @@ class ResultState:
             return
         for field in FIELDS:
             if field != 'identifiers' and (column == CURRENT or field in ('tags', 'comments')):
-                self.fields[field] = FieldValue(deepcopy(self.value(field, column)), column)
+                self.fields[field] = FieldValue(deepcopy(self.value(field, column)), column,
+                                                replace_tags=field == 'tags' and column != CURRENT)
             else:
                 self.select(field, column)
 
     def toggle_tag(self, tag):
-        self.fields['tags'] = FieldValue(toggle_tag(self.value('tags', RESULT), tag), None)
+        selected = self.fields['tags']
+        self.fields['tags'] = FieldValue(toggle_tag(selected.value, tag), None, replace_tags=selected.replace_tags)
 
     def add_identifier(self, key, value):
         selected = self.value('identifiers', RESULT)
@@ -239,31 +262,35 @@ class ResultState:
         self.fields['identifiers'] = FieldValue(without_identifier(self.value('identifiers', RESULT), key), None)
 
     def add_manual_chips(self, field, values):
-        selected = self.value(field, RESULT)
+        selected = self.fields[field]
         if field == 'tags':
-            merged = unique_tags([*selected, *values])
+            merged = unique_tags([*selected.value, *values])
         else:
-            merged = merge_identifiers(selected, normalize_identifiers(values))
-        if merged == selected:
+            merged = merge_identifiers(selected.value, normalize_identifiers(values))
+        if merged == selected.value:
             return False
-        self.set_manual(field, merged)
+        self.fields[field] = FieldValue(merged, None, True, replace_tags=selected.replace_tags)
         return True
 
     def identifier_alternatives(self, key, value):
         return identifier_alternatives(key, value, (self.value('identifiers', c.key) for c in self.columns))
 
     def append_comments(self, column):
-        current = self.value('comments', RESULT)
-        merged = append_comments(current, self.value('comments', column))
-        if merged != current:
-            self.fields['comments'] = FieldValue(merged, None)
+        selected = self.fields['comments']
+        fragment = self.value('comments', column)
+        merged = append_comments(selected.value, fragment)
+        if merged != selected.value:
+            appends = selected.current_appends
+            if appends or selected.selected_column == CURRENT:
+                appends = (*appends, fragment)
+            self.fields['comments'] = FieldValue(merged, None, current_appends=appends)
 
     def set_manual(self, field, value):
         if field == 'tags':
             value = unique_tags(value)
         elif field == 'identifiers':
             value = normalize_identifiers(value)
-        self.fields[field] = FieldValue(deepcopy(value), None, True)
+        self.fields[field] = FieldValue(deepcopy(value), None, True, replace_tags=field == 'tags')
 
     def select_cover(self, cover: CoverResult | None):
         self.selected_cover = deepcopy(cover)

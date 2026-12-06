@@ -169,6 +169,37 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertEqual(metadata.authors, ['AUTHOR', 'Coauthor'])
             self.assertEqual(metadata.publisher, 'Draft publisher')
 
+    def test_reopened_draft_keeps_concurrent_metadata_edits(self):
+        api = self.db.new_api
+        first = self.ids[0]
+        api.set_field('identifiers', {first: {'keep': 'old', 'remove': 'old', 'external': 'old'}})
+        api.set_field('tags', {first: ['Keep', 'Remove', 'External']})
+        api.set_field('comments', {first: '<p>Original</p>'})
+        with patch.object(ui, 'fetch_in_worker'):
+            self.show()
+            state = self.page.state
+            state.add_identifier('mine', 'draft')
+            state.remove_identifier('remove')
+            state.toggle_tag('Remove')
+            state.add_manual_chips('tags', ['Draft'])
+            state.add_outcome(model.SourceOutcome(SOURCE, model.Status.OK, [
+                model.SourceResult(SOURCE, 'Book 1', comments='<p>Draft</p>')]))
+            state.append_comments('source:' + SOURCE)
+            self.page.next.click()
+            api.set_field('identifiers', {first: {'keep': 'new', 'remove': 'old', 'new': 'external'}})
+            api.set_field('tags', {first: ['Keep', 'Remove', 'New']})
+            api.set_field('comments', {first: '<p>Updated</p>'})
+            self.page.previous.click()
+            self.page.apply_next.click()
+
+        metadata = api.get_metadata(first)
+        with self.subTest(field='identifiers'):
+            self.assertEqual(metadata.identifiers, {'keep': 'new', 'mine': 'draft', 'new': 'external'})
+        with self.subTest(field='tags'):
+            self.assertCountEqual(metadata.tags, ['Keep', 'Draft', 'New'])
+        with self.subTest(field='comments'):
+            self.assertEqual(metadata.comments, '<p>Updated</p>\n<p><br></p>\n<p>Draft</p>')
+
     def test_customization_defaults_and_per_source_timeout(self):
         plugins = [SimpleNamespace(name=name) for name in (SOURCE, 'Extra')]
         plugin = MetadataMergePlugin(None)

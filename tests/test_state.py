@@ -59,3 +59,18 @@ def test_empty_current_can_be_reset_and_values_are_copied():
     assert s.fields['publisher'].value is None
     s.set_manual('authors', ['A'])
     assert s.current.authors == []
+
+
+def test_current_refresh_preserves_explicit_replacements():
+    current = model.SourceResult('Current', 'Old title', tags=['Keep'], comments='<p>Old</p>')
+    source = model.SourceResult('Source', 'Downloaded', tags=['Keep'], comments='<p>Downloaded</p>')
+    s = model.ResultState(current, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.take_all('source:Source')
+    s.select('title', model.CURRENT)
+    s.toggle_tag('Extra')
+    s.add_manual_chips('tags', ['Manual'])
+    s.append_comments('source:Source')
+    s.refresh_current(model.SourceResult('Current', 'New title', tags=['External'], comments='<p>New</p>'))
+    assert s.value('title', model.RESULT) == 'New title'
+    assert s.value('tags', model.RESULT) == ['Keep', 'Extra', 'Manual']
+    assert s.value('comments', model.RESULT) == '<p>Downloaded</p>\n<p><br></p>\n<p>Downloaded</p>'
