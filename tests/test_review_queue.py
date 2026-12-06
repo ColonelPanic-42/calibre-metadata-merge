@@ -10,6 +10,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
+from zipfile import ZipFile
 
 from calibre.customize import ui as calibre_plugins_ui
 from calibre.db.legacy import LibraryDatabase
@@ -17,7 +18,7 @@ from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.sources.base import Source
 from calibre.gui2 import Application
 from calibre_plugins.calibre_metadata_merge import config, fetch, fetch_worker, model, ui, worker_process, MetadataMergePlugin
-from qt.core import QApplication, QObject, QWidget
+from qt.core import QApplication, QPixmap, QObject, QWidget
 
 
 SOURCE = 'M8 fixture'
@@ -480,6 +481,20 @@ class ReviewQueueTests(unittest.TestCase):
             self.page.next.click()
             wait_until(lambda: not self.page.fetching)
             self.assertEqual(self.page.outcomes[broken.name].status, model.Status.OK)
+
+    def test_installed_action_uses_packaged_icon_and_short_label(self):
+        plugin = next(p for p in calibre_plugins_ui.interface_actions() if isinstance(p, MetadataMergePlugin))
+        action = plugin.load_actual_plugin(self.gui)
+        action.plugin_path = plugin.plugin_path
+        action.do_genesis()
+        expected = QPixmap()
+        with ZipFile(plugin.plugin_path) as archive:
+            self.assertTrue(expected.loadFromData(archive.read('images/review-metadata.svg')))
+        for qaction in (action.qaction, action.menuless_qaction):
+            self.assertEqual(qaction.text(), 'Review metadata')
+            self.assertEqual(qaction.toolTip(), 'Review metadata from all sources')
+            self.assertFalse(qaction.icon().isNull())
+            self.assertEqual(qaction.icon().pixmap(expected.size()).toImage(), expected.toImage())
 
     def test_installed_worker_handles_prefetch(self):
         queue = self.show()

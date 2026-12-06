@@ -35,7 +35,7 @@ calibre-customize -l
 calibredb add --with-library "$HOME/calibre-dev/library" --empty \
   --title 'All Systems Red' --authors 'Martha Wells' --identifier isbn:9780765397539
 DISPLAY=:0 calibre --with-library "$HOME/calibre-dev/library"
-# Add 'Review metadata from all sources' via Preferences > Toolbars & menus.
+# Add 'Review metadata' via Preferences > Toolbars & menus.
 QT_QPA_PLATFORM=offscreen calibre-debug -e tests/test_m0.py
 QT_QPA_PLATFORM=offscreen calibre-debug -e tools/spike_identify.py \
   > "$HOME/calibre-dev/evidence/spike-plain.log" 2>&1

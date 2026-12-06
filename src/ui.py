@@ -3,7 +3,8 @@ from functools import partial
 from threading import Event
 import traceback
 
-from qt.core import QObject, Qt, pyqtSignal
+from qt.core import QIcon, QObject, Qt, pyqtSignal
+from calibre.customize.zipplugin import get_icons
 from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name, lang_map
@@ -259,10 +260,16 @@ class ReviewQueue(QObject):
 
 class MetadataMergeAction(InterfaceAction):
     name = 'Metadata Merge'
-    action_spec = ('Review metadata from all sources', None, None, None)
+    action_spec = ('Review metadata', None, 'Review metadata from all sources', None)
     dont_add_to = frozenset(('toolbar-device', 'context-menu-device', 'menubar-device'))
 
     def genesis(self):
+        path = getattr(self, 'plugin_path', None)
+        icon = get_icons(path, 'images/review-metadata.svg', self.name) if path else QIcon()
+        if icon.isNull():
+            icon = QIcon.ic('merge.png')
+        self.qaction.setIcon(icon)
+        self.menuless_qaction.setIcon(icon)
         self.dialogs = set()
         self.qaction.triggered.connect(self.show_dialog)
 
