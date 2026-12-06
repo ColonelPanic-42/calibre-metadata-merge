@@ -16,6 +16,8 @@ Select one or more books in the library, then trigger **Review metadata**. The g
 
 Sources that failed or returned nothing are listed below the grid. Click a chip to see and copy its log. **Retry this source** is available for a failed or empty source after that book's initial metadata and cover downloads finish.
 
+Browser-backed sources such as Google Images use Calibre's shared browser when it is available. Calibre can keep installing or starting that browser after you close a review.
+
 In a multi-book review, **Previous** and **Next** move without writing and keep unapplied drafts. The next book starts fetching in the background. **Apply and next** writes only changed fields for the displayed book; **Apply** on the last book ends the review. Cancel or close to stop pending work and discard unapplied drafts. Changes already applied are not undone.
 
 ## Customize
@@ -39,7 +41,7 @@ Use a disposable profile and library. Start with **All Systems Red** by Martha W
 2. Customize one source's timeout and choose a subset; reopen to confirm the setting sticks. Resize the review window and drag a column divider, then close and reopen to check both sizes.
 3. On a profile with the fixture sources enabled, check FictionDB, Goodreads and Google columns and inspect the empty/failure chips for ISFDB3, Wikidata, Barnes & Noble, Smashwords, Edelweiss and OpenLibraryPlus. Compare the cover results with `docs/PLAN.md`; exact metadata and availability can change. Live junk/timeout cases and third-party sources other than Goodreads were not reproduced in the earlier dedicated fetch tests.
 4. Pick the publisher from Google, series from Goodreads, tags from two sources, edit comments, and select a cover. Apply and verify only those fields changed. Verify the comments editor's HTML round trip in an actual Apply and the chips, HTML badge and editor under your theme and font size.
-5. Open a live source's failure log and try a retry (e.g. the reported Google Images/Camoufox `browserforge` failure). Close with both a retry and a prefetch active; Calibre should stay responsive and leave no fetch workers. Exercise a source with a cached Calibre source update to check that updated code is used.
+5. Enable Google Images and review a book with known covers. If Calibre is still installing or starting Camoufox, close the review, let it finish, then reopen or retry and check for Google Images covers. For a live source failure, inspect the log before retrying. Close with both a retry and a prefetch active; Calibre should stay responsive and leave no plugin fetch workers, without stopping Calibre's shared browser. Exercise a source with a cached Calibre source update to check that updated code is used.
 6. On Windows, verify that a fetched comment naming a network-share image does not read it. Check worker cleanup on Windows and macOS; Linux is the automated process-liveness test platform.
 
 GPL-3.0; see `LICENSE`.

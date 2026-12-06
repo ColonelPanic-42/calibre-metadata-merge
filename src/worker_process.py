@@ -53,10 +53,11 @@ def kill_group(group):
 
 
 class WorkerProcess:
-    def __init__(self, command, directory, output):
+    def __init__(self, command, directory, output, *, worker_env=None):
         self.job = None
         process_args = {'start_new_session': True} if os.name == 'posix' else {}
-        self.process = start_pipe_worker(command, env={'METADATA_MERGE_REQUEST': str(directory)},
+        env = {**(worker_env or {}), 'METADATA_MERGE_REQUEST': str(directory)}
+        self.process = start_pipe_worker(command, env=env,
                                          stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                                          **process_args)
         if os.name == 'posix':
@@ -88,7 +89,7 @@ class WorkerProcess:
             pass
         try:
             if os.name == 'posix':
-                # Calibre's Camoufox browser inherits the session but has its own process group.
+                # A local fallback browser can inherit the session with its own process group.
                 if self.process.poll() is None:
                     self.process.kill()
                 deadline = time.monotonic() + 2
@@ -128,13 +129,14 @@ class WorkerProcess:
             self.job = None
 
 
-def fetch_in_worker(kind, identity, names, timeouts, abort, outcome_cb, cover_cb=None, refresh_sources=False, caches=None):
+def fetch_in_worker(kind, identity, names, timeouts, abort, outcome_cb, cover_cb=None, refresh_sources=False, caches=None,
+                    *, worker_env=None):
     if not names or abort.is_set():
         return
     with TemporaryDirectory(prefix='metadata-merge-') as path:
         directory = Path(path)
         with (directory / 'worker.log').open('w+b') as output:
-            worker = WorkerProcess(WORKER, directory, output)
+            worker = WorkerProcess(WORKER, directory, output, worker_env=worker_env)
             try:
                 with (directory / 'request.tmp').open('wb') as stream:
                     pickle.dump((kind, identity, names, timeouts, refresh_sources, caches or {}), stream)

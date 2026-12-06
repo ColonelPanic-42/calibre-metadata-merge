@@ -5,7 +5,7 @@ from pathlib import Path
 import pickle
 import sys
 from tempfile import TemporaryDirectory
-from threading import Lock, enumerate as threads
+from threading import Lock, enumerate as threads, get_ident
 import time
 from types import SimpleNamespace
 import unittest
@@ -17,6 +17,7 @@ from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.sources.base import Source
 from calibre.gui2 import Application
+from calibre.web.automate.metadata import ENV_VAR
 from calibre_plugins.calibre_metadata_merge import config, fetch, fetch_worker, model, ui, worker_process, MetadataMergePlugin
 from qt.core import QApplication, QPixmap, QObject, QWidget
 
@@ -347,10 +348,18 @@ class ReviewQueueTests(unittest.TestCase):
     def test_cover_retry_reuses_cache_from_metadata_retry(self):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
         command = fixture_worker(f'runpy.run_path({str(fixture)!r})["register_cached_source"](d, fail_initial=True)')
+        gui_thread = get_ident()
+
+        def browser_environment():
+            self.assertEqual(get_ident(), gui_thread)
+            return {ENV_VAR: 'fixture-browser-socket'}
+
         with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'env_for_metadata_jobs', side_effect=browser_environment) as browser_env, \
+                patch.object(worker_process, 'start_pipe_worker', wraps=worker_process.start_pipe_worker) as launch, \
                 patch.object(ui, 'select_sources', return_value={SOURCE: CAPABILITIES['identify'][0]}):
-            self.show()
-            wait_until(lambda: not self.page.fetching)
+            queue = self.show()
+            wait_until(lambda: not self.page.fetching and not queue.pages[1].fetching)
             self.assertEqual(self.page.outcomes[SOURCE].status, model.Status.ERROR)
             self.assertEqual(self.page.cover_outcomes[SOURCE].status, model.Status.ERROR)
             self.page.show_log('metadata', SOURCE).retry.click()
@@ -360,6 +369,12 @@ class ReviewQueueTests(unittest.TestCase):
             outcome = self.page.cover_outcomes[SOURCE]
             self.assertEqual(outcome.status, model.Status.EMPTY, outcome.log)
             self.assertIn('Reused cache for Book 1', outcome.log)
+            browser_env.assert_called_once_with()
+            self.assertEqual(launch.call_count, 6)  # Both phases on two books, plus both retries.
+            for request in launch.call_args_list:
+                env = request.kwargs['env']
+                self.assertEqual(env[ENV_VAR], 'fixture-browser-socket')
+                self.assertTrue(Path(env['METADATA_MERGE_REQUEST']).is_absolute())
 
     def test_cache_hooks_skip_unselected_sources_and_isolate_failures(self):
         class CacheSource(Source):
@@ -510,7 +525,9 @@ class ReviewQueueTests(unittest.TestCase):
         command = fixture_worker(f'runpy.run_path({str(fixture)!r})["register"](d, {directory!r})')
         seen = Path(directory)
         baseline = set(threads())
-        with patch.object(worker_process, 'WORKER', command):
+        shared = self.enterContext(worker_process.start_pipe_worker('import sys; sys.stdin.read()'))
+        with patch.object(worker_process, 'WORKER', command), \
+                patch.object(ui, 'env_for_metadata_jobs', return_value={ENV_VAR: 'fixture-browser-socket'}):
             queue = self.show()
             first = self.page
             wait_until(lambda: not first.fetching and (seen / 'prefetch').exists())
@@ -523,6 +540,7 @@ class ReviewQueueTests(unittest.TestCase):
             process_ids = [int(pid) for name in ('prefetch', 'retry') for pid in (seen / name).read_text().split()]
             self.assertEqual(len(process_ids), 4)
             self.assertTrue(all(map(process_is_live, process_ids)), process_ids)
+            self.assertNotIn(os.getsid(shared.pid), {os.getsid(pid) for pid in process_ids})
             active = [t for t in threads() if t not in baseline and t.name.startswith('MetadataMerge-review')]
             self.assertEqual(len(active), 2)
             self.close()
@@ -530,6 +548,7 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertTrue(first.abort.is_set())
             self.assertFalse(any(t.is_alive() for t in active))
             self.assertFalse(any(map(process_is_live, process_ids)), process_ids)
+            self.assertIsNone(shared.poll())
             self.assertEqual(first.outcomes[SOURCE].status, model.Status.ERROR)
 
 

@@ -8,6 +8,7 @@ from calibre.customize.zipplugin import get_icons
 from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
 from calibre.utils.localization import calibre_langcode_to_name, lang_map
+from calibre.web.automate.metadata import env_for_metadata_jobs
 
 from .dialog import MetadataMergeDialog
 from .apply import apply_plan, book_folder, read_cover, read_current
@@ -91,8 +92,14 @@ class ReviewQueue(QObject):
         self.widths = dict(prefs['column_widths'])
         self.size = prefs['size']
         self.timeouts = dict(prefs['timeouts'])
-        self.worker = partial(fetch_in_worker, timeouts=self.timeouts)
         safe_patch_plugins()
+        try:
+            worker_env = env_for_metadata_jobs()
+        except Exception:
+            # Calibre checks source configuration before its worker-start error handler.
+            traceback.print_exc()
+            worker_env = {}
+        self.worker = partial(fetch_in_worker, timeouts=self.timeouts, worker_env=worker_env)
         selection = prefs['sources']
         self.sources = {}
         for cap in ('identify', 'cover'):
