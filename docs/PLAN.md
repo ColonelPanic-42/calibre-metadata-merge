@@ -12,6 +12,7 @@ src/
   config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
   fetch.py        adapter: per-source fetch in threads, per-source logs, covers
   fetch_worker.py, worker_process.py   isolated Calibre fetch processes and cancellation
+  worker_main.py  pipe worker entry point; waits for the fetch request
   model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
   merge.py        pure: tag, identifier and comments merge operations
   textutil.py     pure: html to text, previews, value normalisation

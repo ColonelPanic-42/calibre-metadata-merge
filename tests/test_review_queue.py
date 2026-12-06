@@ -24,6 +24,18 @@ SOURCE = 'M8 fixture'
 CAPABILITIES = {'identify': [SimpleNamespace(name=SOURCE)], 'cover': []}
 
 
+def fixture_worker(setup):
+    return ('import calibre.customize.ui\n'
+            'import runpy\n'
+            'from calibre_plugins.calibre_metadata_merge import worker_main\n'
+            'run = worker_main.run\n'
+            'def run_with_fixture(d):\n'
+            + ''.join(f'    {line}\n' for line in setup.splitlines())
+            + '    run(d)\n'
+            'worker_main.run = run_with_fixture\n'
+            'worker_main.main()')
+
+
 class Action(QObject):
     apply_review = ui.MetadataMergeAction.apply_review
 
@@ -197,10 +209,7 @@ class ReviewQueueTests(unittest.TestCase):
 
     def test_caches_are_reused_by_cover_and_retry_workers_for_the_same_book(self):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
-        bootstrap = ('import runpy\n'
-                     f'runpy.run_path({str(fixture)!r})["register_cached_source"](d)\n'
-                     'run(d)')
-        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        command = fixture_worker(f'runpy.run_path({str(fixture)!r})["register_cached_source"](d)')
         with patch.object(worker_process, 'WORKER', command), \
                 patch.object(ui, 'select_sources', return_value={SOURCE: CAPABILITIES['identify'][0]}):
             queue = self.show()
@@ -218,10 +227,7 @@ class ReviewQueueTests(unittest.TestCase):
 
     def test_cover_retry_reuses_cache_from_metadata_retry(self):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
-        bootstrap = ('import runpy\n'
-                     f'runpy.run_path({str(fixture)!r})["register_cached_source"](d, fail_initial=True)\n'
-                     'run(d)')
-        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        command = fixture_worker(f'runpy.run_path({str(fixture)!r})["register_cached_source"](d, fail_initial=True)')
         with patch.object(worker_process, 'WORKER', command), \
                 patch.object(ui, 'select_sources', return_value={SOURCE: CAPABILITIES['identify'][0]}):
             self.show()
@@ -326,11 +332,9 @@ class ReviewQueueTests(unittest.TestCase):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
         directory = self.enterContext(TemporaryDirectory())
         configured_flag = str(Path(directory) / 'configured')
-        bootstrap = ('import runpy\n'
-                     f'register = runpy.run_path({str(fixture)!r})["register_cached_source"]\n'
-                     f'register(d, configured_flag={configured_flag!r})\nregister(d, source_name={healthy.name!r})\n'
-                     'run(d)')
-        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        command = fixture_worker(f'register = runpy.run_path({str(fixture)!r})["register_cached_source"]\n'
+                                 f'register(d, configured_flag={configured_flag!r})\n'
+                                 f'register(d, source_name={healthy.name!r})')
         with patch.object(worker_process, 'WORKER', command), \
                 patch.object(ui, 'fetch_in_worker', wraps=worker_process.fetch_in_worker) as worker, \
                 patch.object(ui, 'select_sources', wraps=fetch.select_sources), \
@@ -359,14 +363,18 @@ class ReviewQueueTests(unittest.TestCase):
             wait_until(lambda: not self.page.fetching)
             self.assertEqual(self.page.outcomes[broken.name].status, model.Status.OK)
 
+    def test_installed_worker_handles_prefetch(self):
+        queue = self.show()
+        prefetched = queue.pages[1]
+        wait_until(lambda: not self.page.fetching and not prefetched.fetching)
+        for page in (self.page, prefetched):
+            self.assertEqual(page.outcomes[SOURCE].error, 'source not enabled', page.outcomes[SOURCE].log)
+
     @unittest.skipUnless(sys.platform.startswith('linux'), 'process liveness assertion uses Linux procfs')
     def test_close_joins_running_prefetch_retry_and_their_process_trees(self):
         fixture = Path(__file__).with_name('queue_worker_source.py').resolve()
         directory = self.enterContext(TemporaryDirectory(prefix='m8-worker-test-'))
-        bootstrap = ('import runpy\n'
-                     f'runpy.run_path({str(fixture)!r})["register"](d, {directory!r})\n'
-                     'run(d)')
-        command = worker_process.WORKER.replace('run(d)', bootstrap)
+        command = fixture_worker(f'runpy.run_path({str(fixture)!r})["register"](d, {directory!r})')
         seen = Path(directory)
         baseline = set(threads())
         with patch.object(worker_process, 'WORKER', command):

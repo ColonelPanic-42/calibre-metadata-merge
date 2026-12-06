@@ -11,16 +11,9 @@ from calibre.utils.ipc.simple_worker import start_pipe_worker
 from .config import DEFAULT_TIMEOUT
 
 
-WORKER = '''\
-import os, time
-from pathlib import Path
-d = Path(os.environ.pop('METADATA_MERGE_REQUEST'))
-while not (d / 'request').exists():
-    time.sleep(0.02)
-import calibre.customize.ui
-from calibre_plugins.calibre_metadata_merge.fetch_worker import run
-run(d)
-'''
+WORKER = ('import calibre.customize.ui\n'
+          'from calibre_plugins.calibre_metadata_merge import worker_main\n'
+          'worker_main.main()')
 
 
 class WorkerError(RuntimeError):
