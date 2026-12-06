@@ -195,7 +195,10 @@ class ReviewQueue(QObject):
             return
         previous = next(iter(self.action.dialogs), None)
         try:
+            existing = index in self.pages
             dialog = self.prepare(index)
+            if existing:
+                dialog.refresh_current(read_current(self.db, dialog.book_id), book_folder(self.db, dialog.book_id))
         except Exception as err:
             error_dialog(self.action.gui, 'Metadata Merge', 'Could not read a book from the review queue.',
                          det_msg=str(err), show=True)

@@ -152,6 +152,23 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertEqual(self.page.grid.columnWidth(3), 270)
             self.close()
 
+    def test_prefetched_book_keeps_shared_author_correction_when_adding_coauthor(self):
+        with patch.object(ui, 'fetch_in_worker'):
+            queue = self.show()
+            first, second = self.ids[:2]
+            self.assertEqual(queue.pages[1].current.authors, ['Author'])
+            queue.pages[1].state.set_manual('publisher', 'Draft publisher')
+            self.page.state.set_manual('authors', ['AUTHOR'])
+            self.page.apply_next.click()
+            self.assertEqual(self.db.new_api.get_metadata(second).authors, ['AUTHOR'])
+            coauthors = [*self.page.state.fields['authors'].value, 'Coauthor']
+            self.page.state.set_manual('authors', coauthors)
+            self.page.apply_next.click()
+            self.assertEqual(self.db.new_api.get_metadata(first).authors, ['AUTHOR'])
+            metadata = self.db.new_api.get_metadata(second)
+            self.assertEqual(metadata.authors, ['AUTHOR', 'Coauthor'])
+            self.assertEqual(metadata.publisher, 'Draft publisher')
+
     def test_customization_defaults_and_per_source_timeout(self):
         plugins = [SimpleNamespace(name=name) for name in (SOURCE, 'Extra')]
         plugin = MetadataMergePlugin(None)

@@ -185,6 +185,14 @@ class ResultState:
         self.columns.insert(-1, column)
         return True
 
+    def refresh_current(self, current):
+        following_current = [field for field, selected in self.fields.items()
+                             if selected.selected_column == CURRENT and selected.value == self.value(field, CURRENT)]
+        self.current = current
+        self.columns[0] = Column(CURRENT, 'Current', current)
+        for field in following_current:
+            self.fields[field].value = deepcopy(self.value(field, CURRENT))
+
     def value(self, field, column):
         if column == RESULT:
             return self.fields[field].value

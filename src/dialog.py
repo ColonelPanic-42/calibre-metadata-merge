@@ -37,9 +37,11 @@ class MetadataMergeDialog(QDialog):
         self.fetching = False  # the initial metadata and cover phases are still running
         self.setWindowTitle('Metadata Merge')
         layout = QVBoxLayout(self)
-        self.heading = QLabel(f'{self.current.title} — {" & ".join(self.current.authors)}\nBook {book_number} of {book_count}', self)
+        self.book_position = f'Book {book_number} of {book_count}'
+        self.heading = QLabel(self)
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setWordWrap(True)
+        self.update_heading()
         layout.addWidget(self.heading)
         self.status = QLabel(self)
         layout.addWidget(self.status)
@@ -70,6 +72,17 @@ class MetadataMergeDialog(QDialog):
         self.finished.connect(self._finished)
         self.update_status()
         self.resize(1180, min(945, self.screen().availableGeometry().height() - 48))
+
+    def update_heading(self):
+        self.heading.setText(f'{self.current.title} — {" & ".join(self.current.authors)}\n{self.book_position}')
+
+    def refresh_current(self, current, book_dir):
+        if current != self.current or book_dir != self.grid.book_dir:
+            self.current = current
+            self.state.refresh_current(current)
+            self.grid.book_dir = book_dir
+            self.update_heading()
+            self.grid.render()
 
     def request_apply(self):
         editor = self.grid.active_editor
