@@ -192,6 +192,15 @@ class ResultState:
         self.columns.insert(-1, column)
         return True
 
+    def remove_outcome(self, source_name):
+        """Remove a source column without discarding values the user already chose."""
+        key = 'source:' + source_name
+        for i, existing in enumerate(self.columns):
+            if existing.key == key:
+                del self.columns[i]
+                return True
+        return False
+
     def refresh_current(self, current):
         previous = {field: self.value(field, CURRENT) for field in FIELDS}
         self.current = current

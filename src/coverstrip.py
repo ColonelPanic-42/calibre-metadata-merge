@@ -41,6 +41,24 @@ class CoverStrip(QListWidget):
         self.add_tile(f'{cover.source_name}\n{cover.width}×{cover.height}', image, cover)
         return True
 
+    def remove_covers(self, source_name):
+        removed = []
+        selected_removed = False
+        for row in range(self.count() - 1, 0, -1):
+            item = self.item(row)
+            cover = item.data(Qt.ItemDataRole.UserRole)
+            if cover is None or cover.source_name != source_name:
+                continue
+            selected_removed = selected_removed or item.isSelected()
+            removed.append(cover)
+            self.takeItem(row)
+        if selected_removed:
+            self.setCurrentRow(0)
+            self.state.select_cover(None)
+            self.changed.emit()
+        removed.reverse()
+        return removed
+
     def select_cover(self):
         selected = self.selectedItems()
         self.state.select_cover(selected[0].data(Qt.ItemDataRole.UserRole) if selected else None)

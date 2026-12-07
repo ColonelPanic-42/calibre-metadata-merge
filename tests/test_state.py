@@ -56,6 +56,20 @@ def test_progressive_preserves_edits_and_top_relevance():
     assert s.fields['title'].value == current.title
 
 
+def test_remove_outcome_preserves_chosen_values_and_can_restore_column():
+    current, outcomes = module('tests.fixtures').fixtures()
+    google = next(o for o in outcomes if o.source_name == 'Google')
+    s = model.ResultState(current, outcomes)
+    s.select('publisher', 'source:Google')
+    assert s.remove_outcome('Google')
+    assert 'Google' not in [c.label for c in s.columns]
+    assert s.fields['publisher'].value == 'Tor Publishing Group'
+    assert s.fields['publisher'].selected_column == 'source:Google'
+    assert not s.remove_outcome('Google')
+    assert s.add_outcome(google)
+    assert s.cell_state('publisher', 'source:Google').is_selected
+
+
 def test_empty_current_can_be_reset_and_values_are_copied():
     s = model.ResultState(model.SourceResult('Current', ''))
     s.set_manual('publisher', 'Mine')

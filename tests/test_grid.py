@@ -121,7 +121,7 @@ class GridTests(unittest.TestCase):
         self.assertIn('1 of 2', dialog.status.text())
         dialog.add_outcome(self.outcomes[5])
         self.assertIn('HTTP 403', dialog.chips.text())
-        self.assertIn('Finished 2', dialog.status.text())
+        self.assertIn('Metadata 2 of 2', dialog.status.text())
         self.assertTrue(dialog.apply_next.isEnabled())
         self.assertFalse(dialog.previous.isEnabled())
         dialog.reject()
