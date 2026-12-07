@@ -3,7 +3,7 @@ from support import module, textutil as text
 
 fixtures = module('tests.fixtures')
 
-# Fuller fixture shapes from PLAN.md (Current, Goodreads, Google, FictionDB).
+# Fuller fixture shapes matching the source regression fixtures.
 CURRENT = ('<p><b>A murderous android discovers itself in All Systems Red...</b></p>'
            '<p><i>&ldquo;As a heartless killing machine, I was a complete failure.&rdquo;</i></p>'
            '<p>In a corporate-dominated spacefaring future, planetary missions must be approved '

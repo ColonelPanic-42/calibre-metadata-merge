@@ -11,7 +11,7 @@ Key constraints:
 - Requires Calibre 9.18.0 or later.
 - Runtime code uses Python, Calibre, and Qt (`qt.core`). Do not add runtime third-party dependencies.
 - Development tests may use pytest, but pytest is not shipped in the plugin.
-- The plugin zip is built by `python3 build.py`; runtime files under `src/` are packaged at the zip root, plus `LICENSE`. Tests, tools and docs must not be packaged.
+- The plugin zip is built by `python3 build.py`; runtime files under `src/` are packaged at the zip root, plus `LICENSE`. Tests and tools must not be packaged.
 
 ## Repository map
 
@@ -37,7 +37,6 @@ Key constraints:
 | `build.py` | Plugin zip builder. |
 | `tests/` | Pure pytest suites, Calibre/Qt unittest suites, fixtures and queue/process coverage. |
 | `tools/` | Manual diagnostic tools; not part of runtime. |
-| `docs/` | Design, milestone verification and development notes. Keep these accurate when behavior changes. |
 
 ## Environment setup
 
@@ -56,7 +55,7 @@ export QT_QPA_PLATFORM=offscreen
 export PATH="$HOME/opt/calibre:$PATH"
 ```
 
-Never test against a real user Calibre configuration or library. Always use an isolated `CALIBRE_CONFIG_DIRECTORY` and a temporary/disposable library. If pytest is missing, install it only as a development dependency for the Python used to run tests; do not add it to runtime requirements.
+Never test against a real user Calibre configuration or library. Always use an isolated `CALIBRE_CONFIG_DIRECTORY` and a temporary/disposable library. pytest is a development-only dependency; never add it to runtime requirements.
 
 When using a Calibre API, Qt behavior or stock widget behavior, verify it in the Calibre 9.18.0 source before relying on it. Do not claim behavior works merely because it should. If something could not be exercised, say exactly that it needs manual verification.
 
@@ -66,10 +65,10 @@ Run tests from the repository root after setting the environment above.
 
 ### Pure Python tests
 
-These suites do not import Calibre/Qt and run with normal Python:
+These suites do not import Calibre/Qt. On the standard development VM, use the pyenv Python shim because `/usr/bin/python3` may not have pytest:
 
 ```sh
-TZ=Australia/Brisbane python3 -m pytest \
+TZ=Australia/Brisbane "$HOME/.pyenv/shims/python" -m pytest \
   tests/test_model.py \
   tests/test_textutil.py \
   tests/test_textutil_edit.py \
@@ -202,8 +201,6 @@ Follow SOLID and Clean Code principles:
 ## Documentation and packaging discipline
 
 - Update `README.md` for user-visible behavior, limitations or install/use changes.
-- Update `docs/DEV.md` when development commands, architecture, verification evidence or API findings change.
-- Update `docs/PLAN.md` when a verified Calibre API fact contradicts it or when milestone semantics change.
 - Do not commit generated zips, isolated-profile files, disposable libraries, logs, screenshots or other evidence.
 - Do not commit credentials or real user data.
 - Build with `python3 build.py` and use `tests/test_build.py` to catch packaging regressions.
