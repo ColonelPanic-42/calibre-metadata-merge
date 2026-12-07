@@ -133,7 +133,7 @@ For every code change:
 - For queue, retry, prefetch or cancellation changes, check that plugin fetch threads and worker processes do not remain live after close/cancel. Linux is the automated process-liveness platform; Windows and macOS process cleanup still need manual validation when relevant.
 - Browser-backed sources can leave Calibre's shared browser installing or running after a review closes. Do not kill or claim ownership of Calibre's shared browser; only the plugin's workers are within the plugin cancellation boundary.
 
-There is currently no GitHub Actions CI in this repository. Do not describe a change as "CI green" unless a real external check exists; report exactly which local/manual suites ran.
+GitHub Actions runs the pure Python, Calibre offscreen and installed-plugin queue suites for pull requests using `.github/workflows/tests.yml`. Keep that workflow synchronized with these commands when adding or moving suites. Do not describe a change as "CI green" until those checks have actually passed; report exactly which local/manual suites ran as well.
 
 ## Manual Calibre GUI verification
 
