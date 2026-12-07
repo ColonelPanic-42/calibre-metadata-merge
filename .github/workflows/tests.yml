@@ -43,6 +43,7 @@ jobs:
           name: Pure Python test report
           path: test-results/pure.xml
           reporter: python-xunit
+          use-actions-summary: false
 
   calibre-tests:
     name: Calibre offscreen tests
@@ -117,3 +118,4 @@ jobs:
           name: Calibre test report
           path: test-results/calibre.xml
           reporter: python-xunit
+          use-actions-summary: false
