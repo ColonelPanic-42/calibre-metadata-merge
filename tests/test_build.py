@@ -1,7 +1,11 @@
 from zipfile import ZipFile
 
+import pytest
+
 import build
 from support import ROOT, SRC
+
+pytestmark = pytest.mark.pure
 
 
 def test_build_packages_the_plugin_not_the_checkout(tmp_path):

@@ -1,4 +1,4 @@
-"""Run under calibre-debug -e with an isolated config and offscreen Qt."""
+"""Apply planner/action integration tests."""
 
 from pathlib import Path
 import sys
@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -17,6 +19,8 @@ from calibre.ebooks.metadata.book.base import Metadata
 from calibre.utils.img import Canvas
 
 from support import model, module
+
+pytestmark = pytest.mark.calibre
 
 
 adapter = module('apply')

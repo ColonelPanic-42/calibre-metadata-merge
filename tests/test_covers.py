@@ -1,4 +1,4 @@
-"""Run with calibre-debug -e, isolated config and offscreen Qt."""
+"""Cover strip and cover pipeline tests."""
 
 from pathlib import Path
 import sys
@@ -8,12 +8,16 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qt.core import QApplication, QEvent, QMouseEvent, QObject, QPointF, QThread, Qt, QWidget
 from calibre.utils.img import Canvas
 
 from support import model, module
+
+pytestmark = pytest.mark.calibre
 
 
 dialog_module = module('dialog')

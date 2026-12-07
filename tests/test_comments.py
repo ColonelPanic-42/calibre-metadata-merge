@@ -1,4 +1,4 @@
-"""M6 comments preview, viewer and editor. Run using calibre-debug -e with an isolated config and offscreen Qt."""
+"""Comments preview, viewer and editor tests."""
 
 import os
 from pathlib import Path
@@ -6,6 +6,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -18,6 +20,8 @@ from calibre.ebooks.metadata.book.base import Metadata
 from calibre.gui2 import Application
 
 from support import model, module, textutil
+
+pytestmark = pytest.mark.calibre
 
 
 adapter = module('apply')

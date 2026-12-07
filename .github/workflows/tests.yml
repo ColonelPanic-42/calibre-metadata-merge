@@ -1,0 +1,121 @@
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+env:
+  PYTEST_VERSION: '9.2.0'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pure-tests:
+    name: Pure Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pytest
+        run: python -m pip install "pytest==${PYTEST_VERSION}"
+
+      - name: Run pure tests
+        run: |
+          mkdir -p test-results
+          TZ=Australia/Brisbane python -m pytest -m pure --junitxml=test-results/pure.xml
+
+      - name: Pure Python test report
+        # Forked pull requests receive a read-only token that cannot create check runs.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: dorny/test-reporter@v3
+        with:
+          name: Pure Python test report
+          path: test-results/pure.xml
+          reporter: python-xunit
+          use-actions-summary: false
+
+  calibre-tests:
+    name: Calibre offscreen tests
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      TZ: Australia/Brisbane
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fontconfig \
+            libegl1 \
+            libfreetype6 \
+            libopengl0 \
+            libxcb-cursor0 \
+            libxcb-xinerama0 \
+            libxkbcommon-x11-0 \
+            wget \
+            xdg-utils \
+            xz-utils
+
+      - name: Cache Calibre
+        id: calibre-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/opt/calibre
+          key: calibre-9.18.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Calibre 9.18.0
+        if: steps.calibre-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$HOME/opt"
+          wget -nv -O- https://download.calibre-ebook.com/linux-installer.sh | sh /dev/stdin install_dir="$HOME/opt" isolated=yes version=9.18.0
+
+      - name: Prepare isolated Calibre profile
+        run: |
+          mkdir -p "$HOME/calibre-dev/config" "$HOME/calibre-dev/evidence"
+          echo "CALIBRE_CONFIG_DIRECTORY=$HOME/calibre-dev/config" >> "$GITHUB_ENV"
+
+      - name: Verify Calibre
+        run: '"$HOME/opt/calibre/calibre-debug" --version'
+
+      - name: Install pytest for Calibre's Python
+        run: |
+          python -m pip install --target "$RUNNER_TEMP/pytest-python" "pytest==${PYTEST_VERSION}"
+          echo "PYTEST_PYTHONPATH=$RUNNER_TEMP/pytest-python" >> "$GITHUB_ENV"
+
+      - name: Build and install plugin
+        run: |
+          python build.py
+          "$HOME/opt/calibre/calibre-customize" -a dist/calibre-metadata-merge.zip
+
+      - name: Run Calibre offscreen tests
+        run: |
+          mkdir -p test-results
+          "$HOME/opt/calibre/calibre-debug" -e tools/pytest_in_calibre.py -- \
+            -m calibre --junitxml=test-results/calibre.xml
+
+      - name: Calibre test report
+        # Forked pull requests receive a read-only token that cannot create check runs.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: dorny/test-reporter@v3
+        with:
+          name: Calibre test report
+          path: test-results/calibre.xml
+          reporter: python-xunit
+          use-actions-summary: false

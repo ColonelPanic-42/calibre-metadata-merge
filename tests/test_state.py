@@ -2,6 +2,8 @@ import pytest
 
 from support import model, module
 
+pytestmark = pytest.mark.pure
+
 
 def state():
     current, outcomes = module('tests.fixtures').fixtures()

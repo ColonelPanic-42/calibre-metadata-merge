@@ -1,4 +1,4 @@
-"""Run with QT_QPA_PLATFORM=offscreen calibre-debug -e tests/test_m0.py."""
+"""Plugin skeleton and identify diagnostic tests."""
 
 import contextlib
 import importlib.util
@@ -8,6 +8,8 @@ from pathlib import Path
 import unittest
 import sys
 
+import pytest
+
 from qt.core import QApplication, QDialog, QDialogButtonBox, QLabel
 from calibre.ebooks.metadata.book.base import Metadata
 
@@ -15,6 +17,8 @@ from calibre.ebooks.metadata.book.base import Metadata
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from support import module
+
+pytestmark = pytest.mark.calibre
 
 
 def load(name, path):

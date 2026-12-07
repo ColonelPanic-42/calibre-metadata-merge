@@ -2,6 +2,8 @@ import pytest
 
 from support import model
 
+pytestmark = pytest.mark.pure
+
 
 @pytest.mark.parametrize('title,authors,junk', [
     ('Unknown', ['Unknown'], True), ('Unknown', [], True), ('', [], True),

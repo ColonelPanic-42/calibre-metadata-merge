@@ -8,7 +8,7 @@ Review each enabled metadata source separately and choose which values to keep, 
 2. In Calibre, open **Preferences → Plugins → Load plugin from file**, select the zip, and restart Calibre. From a terminal, the equivalent install is `calibre-customize -a dist/calibre-metadata-merge.zip`.
 3. If the action is not visible, open **Preferences → Toolbars & menus** and add **Review metadata** to your library toolbar or menu.
 
-The build packages the runtime files in `src/` at the zip root, plus `LICENSE`. Tests, tools, and developer docs are not packaged.
+The build packages the runtime files in `src/` at the zip root, plus `LICENSE`. Tests and tools are not packaged.
 
 ## Review a selection
 
@@ -39,7 +39,7 @@ Use a disposable profile and library. Start with **All Systems Red** by Martha W
 
 1. Install the zip in an empty profile, add the toolbar action if necessary, and open the selected books. Check Previous/Next at the queue boundaries, that the following book starts fetching before you advance, and that an unapplied draft is still present when you go back.
 2. Customize one source's timeout and choose a subset; reopen to confirm the setting sticks. Resize the review window and drag a column divider, then close and reopen to check both sizes.
-3. On a profile with the fixture sources enabled, check FictionDB, Goodreads and Google columns and inspect the empty/failure chips for ISFDB3, Wikidata, Barnes & Noble, Smashwords, Edelweiss and OpenLibraryPlus. Compare the cover results with `docs/PLAN.md`; exact metadata and availability can change. Live junk/timeout cases and third-party sources other than Goodreads were not reproduced in the earlier dedicated fetch tests.
+3. On a profile with the fixture sources enabled, check FictionDB, Goodreads and Google columns and inspect the empty/failure chips for ISFDB3, Wikidata, Barnes & Noble, Smashwords, Edelweiss and OpenLibraryPlus. Exact metadata and availability can change. Live junk/timeout cases and third-party sources other than Goodreads were not reproduced in the earlier dedicated fetch tests.
 4. Pick the publisher from Google, series from Goodreads, tags from two sources, edit comments, and select a cover. Apply and verify only those fields changed. Verify the comments editor's HTML round trip in an actual Apply and the chips, HTML badge and editor under your theme and font size.
 5. Enable Google Images and review a book with known covers. If Calibre is still installing or starting Camoufox, close the review, let it finish, then reopen or retry and check for Google Images covers. For a live source failure, inspect the log before retrying. Close with both a retry and a prefetch active; Calibre should stay responsive and leave no plugin fetch workers, without stopping Calibre's shared browser. Exercise a source with a cached Calibre source update to check that updated code is used.
 6. On Windows, verify that a fetched comment naming a network-share image does not read it. Check worker cleanup on Windows and macOS; Linux is the automated process-liveness test platform.
