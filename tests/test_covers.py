@@ -158,16 +158,22 @@ class CoversTests(unittest.TestCase):
             phase_complete.set()
             return [self.cover]
 
-        plugin = SimpleNamespace(name='Stub', is_configured=lambda: True)
+        def worker(kind, identity, names, *, abort, outcome_cb, cover_cb, **kwargs):
+            if kind == 'identify':
+                return metadata(identity, names, abort, outcome_cb)
+            return fetch_cover(identity, names, abort, outcome_cb, cover_cb)
+
+        sources = {'identify': [SimpleNamespace(name='Good'), SimpleNamespace(name='Failed')],
+                   'cover': [SimpleNamespace(name='Cover source')]}
+        fetch_cover = Mock(side_effect=covers)
         with patch.object(ui, 'read_current', return_value=self.current), \
                 patch.object(ui, 'read_cover', return_value=None), \
                 patch.object(ui, 'book_folder', return_value='/library/Author/Book (1)'), \
-                patch.object(ui, 'update_sources'), \
-                patch.object(ui, 'metadata_plugins', side_effect=lambda caps: [plugin, plugin] if caps == ['identify'] else [plugin]), \
-                patch.object(ui, 'fetch_all', side_effect=metadata), \
-                patch.object(ui, 'fetch_covers', side_effect=covers) as fetch_cover, \
+                patch.object(ui, 'select_sources', side_effect=lambda cap, names: {p.name: p for p in sources[cap]}), \
+                patch.object(ui, 'fetch_in_worker', side_effect=worker), \
                 patch.object(ui, 'MetadataMergeDialog', ObservedDialog):
             ui.MetadataMergeAction.show_dialog(action)
+            self.addCleanup(lambda: next(iter(action.dialogs), gui).close())
             self.assertTrue(next(iter(action.dialogs)).fetching)
             self.assertTrue(phase_complete.wait(2))
             QApplication.processEvents()

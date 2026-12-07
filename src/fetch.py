@@ -6,12 +6,15 @@ Do not launch overlapping fetches on the same singleton source after a timeout.
 """
 
 from collections import Counter
+from collections.abc import Mapping
 import re
 import threading
 import time
 from io import StringIO
 from queue import Empty, Queue
 from threading import Event, Lock, Thread
+import traceback
+from types import FunctionType
 
 from calibre.customize.ui import metadata_plugins
 from calibre.ebooks.metadata.sources.base import create_log
@@ -101,18 +104,51 @@ def safe_patch_plugins():
         pass
 
 
+def select_sources(capability, names=None):
+    sources = {}
+    for plugin in metadata_plugins([capability]):
+        if names is not None and plugin.name not in names:
+            continue
+        try:
+            if plugin.is_configured():
+                sources[plugin.name] = plugin
+        except Exception as err:
+            sources[plugin.name] = SourceOutcome(plugin.name, Status.ERROR, log=traceback.format_exc(),
+                                                 error=str(err)[:200] or type(err).__name__, configuration_error=True)
+    return sources
+
+
+def _identify_one(name, log, abort, **kwargs):
+    # Calibre checks is_configured before allowed_plugins. Narrow its lookup
+    # without changing module globals shared by other identify threads.
+    core_globals = identify.__globals__
+    enumerate_plugins = core_globals['metadata_plugins']
+
+    def selected_plugins(capabilities):
+        return (p for p in enumerate_plugins(capabilities) if p.name == name)
+
+    core_identify = FunctionType(identify.__code__, dict(core_globals, metadata_plugins=selected_plugins),
+                                 argdefs=identify.__defaults__)
+    return core_identify(log, abort, allowed_plugins=[name], **kwargs)
+
+
 def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None):
-    if timeout <= 0:
+    if not isinstance(timeout, Mapping) and timeout <= 0:
         raise ValueError('timeout must be positive')
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = list(sources) if sources is not None else [
-        p for p in metadata_plugins([capability]) if p.is_configured()]
+    selected = list(sources) if sources is not None else list(select_sources(capability).values())
     shared_abort = abort if abort is not None else Event()
-    outcomes = [None] * len(plugins)
-    payloads = [[] for _ in plugins]
+    outcomes = [None] * len(selected)
+    payloads = [[] for _ in selected]
 
     def supervise(index, plugin):
+        if isinstance(plugin, SourceOutcome):
+            outcomes[index] = plugin
+            if progress_cb is not None:
+                progress_cb(plugin)
+            return
+        source_timeout = timeout.get(plugin.name, 60) if isinstance(timeout, Mapping) else timeout
         started = time.monotonic()
         source_abort, done = Event(), Event()
         abandoned, publication_lock = Event(), Lock()
@@ -127,7 +163,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
             try:
                 if covers:
                     queue = Queue()
-                    kwargs = _kwargs(identity, timeout)
+                    kwargs = _kwargs(identity, source_timeout)
                     if plugin.can_get_multiple_covers:
                         kwargs['get_best_cover'] = False
                     download_done = Event()
@@ -151,7 +187,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                             continue
                         item = process_result(validation_log, raw)
                         with publication_lock:
-                            if item is not None and not abandoned.is_set() and not shared_abort.is_set() and time.monotonic() - started < timeout:
+                            if item is not None and not abandoned.is_set() and not shared_abort.is_set() and time.monotonic() - started < source_timeout:
                                 source, _, _, _, data = item
                                 fmt, width, height = identify_image(data)
                                 cover = CoverResult(source.name, width, height, fmt, bytes(data))
@@ -159,8 +195,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
                                 if cover_cb is not None:
                                     cover_cb(cover)
                 else:
-                    raw = identify(log, source_abort, allowed_plugins=[plugin.name],
-                                   **_kwargs(identity, timeout))
+                    raw = _identify_one(plugin.name, log, source_abort, **_kwargs(identity, source_timeout))
                     junk = 0
                     for relevance, mi in enumerate(raw):
                         result = _convert(plugin.name, mi, relevance)
@@ -182,11 +217,11 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
         if not aborted:
             _acquire(plugin.name)
             Thread(target=work, name=f'MetadataMerge-{capability}-{plugin.name}', daemon=True).start()
-            while not done.wait(min(0.02, timeout)):
+            while not done.wait(min(0.02, source_timeout)):
                 if shared_abort.is_set():
                     aborted = True
                     break
-                if time.monotonic() - started >= timeout:
+                if time.monotonic() - started >= source_timeout:
                     error = 'timed out'
                     break
         if aborted or error:
@@ -212,7 +247,7 @@ def _fetch(identity, sources, abort, progress_cb, timeout, covers, cover_cb=None
             progress_cb(outcome)
 
     threads = [Thread(target=supervise, args=(i, p), daemon=True)
-               for i, p in enumerate(plugins)]
+               for i, p in enumerate(selected)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -224,8 +259,9 @@ def fetch_all(identity, sources=None, abort=None, progress_cb=None, timeout=60):
     """Return source-ordered outcomes, with isolated abort events and text logs.
 
     Explicit sources are plugin objects; core still filters disabled/unconfigured
-    sources. Defaults are enabled/configured sources. Callback order is completion
-    order, not source order. Core normalization (including rating rounding) applies.
+    sources. Defaults are enabled/configured sources, plus error outcomes for
+    sources whose configuration check raised. Callback order is completion order,
+    not source order. Core normalization (including rating rounding) applies.
     """
     return _fetch(identity, sources, abort, progress_cb, timeout, covers=False)[0]
 
@@ -253,12 +289,13 @@ def fetch_source(identity, name, covers=False, abort=None, progress_cb=None, tim
     """
     safe_patch_plugins()
     capability = 'cover' if covers else 'identify'
-    plugins = [p for p in metadata_plugins([capability]) if p.name == name and p.is_configured()]
-    if not plugins:
-        outcome = SourceOutcome(name, Status.ERROR, log=f'{name} is no longer an enabled and configured '
-                                f'{capability} source, so it was not retried.\n', error='source not enabled')
+    source = select_sources(capability, (name,)).get(name)
+    if source is None or isinstance(source, SourceOutcome):
+        outcome = source if source is not None else SourceOutcome(
+            name, Status.ERROR, log=f'{name} is no longer an enabled and configured '
+            f'{capability} source, so it was not retried.\n', error='source not enabled')
         if progress_cb is not None:
             progress_cb(outcome)
         return outcome
-    outcomes, _ = _fetch(identity, plugins[:1], abort, progress_cb, timeout, covers, cover_cb)
+    outcomes, _ = _fetch(identity, [source], abort, progress_cb, timeout, covers, cover_cb)
     return outcomes[0]

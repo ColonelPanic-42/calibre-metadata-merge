@@ -1,3 +1,5 @@
+import pytest
+
 from support import model, module
 
 
@@ -59,3 +61,78 @@ def test_empty_current_can_be_reset_and_values_are_copied():
     assert s.fields['publisher'].value is None
     s.set_manual('authors', ['A'])
     assert s.current.authors == []
+
+
+def test_current_refresh_preserves_explicit_replacements():
+    current = model.SourceResult('Current', 'Old title', tags=['Keep'], comments='<p>Old</p>')
+    source = model.SourceResult('Source', 'Downloaded', tags=['Keep'], comments='<p>Downloaded</p>')
+    s = model.ResultState(current, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.take_all('source:Source')
+    s.select('title', model.CURRENT)
+    s.toggle_tag('Extra')
+    s.add_manual_chips('tags', ['Manual'])
+    s.append_comments('source:Source')
+    s.refresh_current(model.SourceResult('Current', 'New title', tags=['External'], comments='<p>New</p>'))
+    assert s.value('title', model.RESULT) == 'New title'
+    assert s.value('tags', model.RESULT) == ['Keep', 'Extra', 'Manual']
+    assert s.value('comments', model.RESULT) == '<p>Downloaded</p>\n<p><br></p>\n<p>Downloaded</p>'
+
+
+def test_comment_append_remains_pending_after_a_matching_refresh():
+    current = model.SourceResult('Current', 'Book', comments='<p>Original</p>')
+    source = model.SourceResult('Source', 'Book', comments='Art')
+    s = model.ResultState(current, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.append_comments('source:Source')
+    s.append_comments('source:Source')
+    assert s.value('comments', model.RESULT) == '<p>Original</p>\n<p><br></p>\n<p>Art</p>'
+    different_markup = '<div>Original and <b>Art</b></div>'
+    s.refresh_current(model.SourceResult('Current', 'Book', comments=different_markup))
+    assert s.value('comments', model.RESULT) == different_markup + '\n<p><br></p>\n<p>Art</p>'
+    matching = '<div>Original</div>\n<P>Art</P>'
+    s.refresh_current(model.SourceResult('Current', 'Book', comments=matching))
+    assert s.value('comments', model.RESULT) == matching
+    s.refresh_current(model.SourceResult('Current', 'Book', comments='<p>Artful</p>'))
+    assert s.value('comments', model.RESULT) == '<p>Artful</p>\n<p><br></p>\n<p>Art</p>'
+
+
+@pytest.mark.parametrize(('incoming', 'different_target', 'matching_target'), [
+    ('<p><a href="https://example.test/new">Art</a></p>',
+     '<p><a href="https://example.test/old">Art</a></p>',
+     '<div><p><a href="https://example.test/new">Art</a></p></div>'),
+    ('<p>Art<img src="new.png" /></p>',
+     '<p>Art<img src="old.png"></p>',
+     '<div><p>Art<img src="new.png"></p></div>'),
+    ('<img src="new.png" />', '<img src="old.png">', '<div><img src="new.png"></div>'),
+], ids=['link', 'image', 'image-only'])
+@pytest.mark.parametrize('refresh', [False, True], ids=['direct', 'refresh'])
+def test_comment_append_keeps_new_targets(incoming, different_target, matching_target, refresh):
+    current = model.SourceResult('Current', 'Book', comments='<p>Original</p>' if refresh else different_target)
+    source = model.SourceResult('Source', 'Book', comments=incoming)
+    s = model.ResultState(current, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.append_comments('source:Source')
+    if refresh:
+        s.refresh_current(model.SourceResult('Current', 'Book', comments=different_target))
+    assert s.value('comments', model.RESULT) == different_target + '\n<p><br></p>\n' + incoming
+    s.refresh_current(model.SourceResult('Current', 'Book', comments=matching_target))
+    assert s.value('comments', model.RESULT) == matching_target
+
+
+@pytest.mark.parametrize(('incoming', 'current', 'duplicate'), [
+    ('<a href="details.html"><img src="art.png"></a>',
+     '<img src="art.png"><a href="details.html">Details</a>', False),
+    ('<p>Art <img src="./art.png" /></p>', '<p>Art <img src="art.png"></p>', True),
+    ('<p><a href="./details.html#art">More  art</a></p>',
+     '<div><p><a href="details.html#art">More art</a></p></div>', True),
+    ('<p><a href="./details.html#art">More art</a></p>',
+     '<p><a href="details.html#other">More art</a></p>', False),
+], ids=['linked-image', 'relative-image', 'relative-link', 'different-link-anchor'])
+@pytest.mark.parametrize('refresh', [False, True], ids=['direct', 'refresh'])
+def test_comment_append_compares_html_fragments(incoming, current, duplicate, refresh):
+    baseline = model.SourceResult('Current', 'Book', comments='<p>Original</p>' if refresh else current)
+    source = model.SourceResult('Source', 'Book', comments=incoming)
+    s = model.ResultState(baseline, [model.SourceOutcome('Source', model.Status.OK, [source])])
+    s.append_comments('source:Source')
+    if refresh:
+        s.refresh_current(model.SourceResult('Current', 'Book', comments=current))
+    expected = current if duplicate else current + '\n<p><br></p>\n' + incoming
+    assert s.value('comments', model.RESULT) == expected

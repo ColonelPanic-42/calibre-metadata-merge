@@ -38,7 +38,7 @@ class ResultDelegate(QStyledItemDelegate):
 class MetadataGrid(QTableWidget):
     changed = pyqtSignal()
 
-    def __init__(self, state, lang_name=lambda code: code, parent=None, language_ok=None):
+    def __init__(self, state, lang_name=lambda code: code, parent=None, language_ok=None, column_widths=None):
         super().__init__(parent)
         self.state, self.lang_name, self.language_ok = state, lang_name, language_ok
         self.active_editor = None
@@ -46,6 +46,7 @@ class MetadataGrid(QTableWidget):
         self.render_pending = False
         self.render_scheduled = False
         self.column_keys = ()
+        self.column_widths = column_widths
         self.invalid_edits = {}
         self.comment_viewers = []
         self.book_dir = None
@@ -57,6 +58,8 @@ class MetadataGrid(QTableWidget):
         self.setWordWrap(True)
         self.horizontalHeader().setSectionsClickable(True)
         self.horizontalHeader().sectionClicked.connect(self.take_column)
+        if column_widths is not None:
+            self.horizontalHeader().sectionResized.connect(self.remember_width)
         self.cellClicked.connect(self.select_cell)
         self.render()
 
@@ -81,7 +84,12 @@ class MetadataGrid(QTableWidget):
         self.column_keys = tuple(column.key for column in self.state.columns)
         blocker = QSignalBlocker(self)
         self.setRowCount(len(FIELDS))
-        self.setColumnCount(len(self.state.columns) + 1)
+        header = self.horizontalHeader()
+        with QSignalBlocker(header):
+            self.setColumnCount(len(self.state.columns) + 1)
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            header.setStretchLastSection(self.column_widths is None)
+            self.restore_widths()
         self.setHorizontalHeaderLabels(['Field'] + [c.label for c in self.state.columns])
         palette = self.palette()
         for column, descriptor in enumerate(self.state.columns, 1):
@@ -122,11 +130,6 @@ class MetadataGrid(QTableWidget):
                     item.setBackground(palette.color(QPalette.ColorRole.Highlight))
                     item.setForeground(palette.color(QPalette.ColorRole.HighlightedText))
                 self.setItem(row, col, item)
-        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.setColumnWidth(0, 100)
-        for col in range(1, self.columnCount()):
-            self.setColumnWidth(col, 210)
-        self.horizontalHeader().setStretchLastSection(True)
         self.resizeRowsToContents()
         for field, height in zip(MERGE_FIELDS, (155, 140, preview_height(self.font()) + 9)):
             self.setRowHeight(FIELDS.index(field), height)
@@ -142,6 +145,30 @@ class MetadataGrid(QTableWidget):
                 if name and (control := cell.findChild(QWidget, name)) is not None:
                     control.setFocus()
         del blocker
+
+    def remember_width(self, column, old_width, width):
+        if column <= len(self.column_keys) and width > 0:
+            self.column_widths[('field', *self.column_keys)[column]] = width
+            self.fit_default_result_width()
+
+    def restore_widths(self):
+        widths = self.column_widths or {}
+        with QSignalBlocker(self.horizontalHeader()):
+            for column, key in enumerate(('field', *self.column_keys)):
+                self.setColumnWidth(column, widths.get(key, 100 if column == 0 else 210))
+        self.fit_default_result_width()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_default_result_width()
+
+    def fit_default_result_width(self):
+        if self.column_widths is None or RESULT in self.column_widths or not self.column_keys:
+            return
+        column = len(self.column_keys)
+        remaining = self.viewport().width() - sum(self.columnWidth(i) for i in range(column))
+        with QSignalBlocker(self.horizontalHeader()):
+            self.setColumnWidth(column, max(210, remaining - 8))
 
     def schedule_render(self):
         if not self.render_scheduled:

@@ -12,13 +12,14 @@ from .model import ResultState, SourceResult, Status, failure_chips
 
 class MetadataMergeDialog(QDialog):
     apply_requested = pyqtSignal()
+    navigate = pyqtSignal(int)
     # (kind, source name); kind is 'metadata' or 'cover'. The handler calls
     # retry_started or retry_refused.
     retry_requested = pyqtSignal(str, str)
 
     def __init__(self, current=None, outcomes=(), parent=None, total_sources=None,
                  book_number=1, book_count=1, lang_name=lambda code: code, abort=None,
-                 current_cover=None, language_ok=None, book_dir=None):
+                 current_cover=None, language_ok=None, column_widths=None, book_dir=None):
         super().__init__(parent)
         self.abort = abort if abort is not None else Event()
         self.current = current or SourceResult('Current', '')
@@ -36,15 +37,17 @@ class MetadataMergeDialog(QDialog):
         self.fetching = False  # the initial metadata and cover phases are still running
         self.setWindowTitle('Metadata Merge')
         layout = QVBoxLayout(self)
-        self.heading = QLabel(f'{self.current.title} — {" & ".join(self.current.authors)}\nBook {book_number} of {book_count}', self)
+        self.book_position = f'Book {book_number} of {book_count}'
+        self.heading = QLabel(self)
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setWordWrap(True)
+        self.update_heading()
         layout.addWidget(self.heading)
         self.status = QLabel(self)
         layout.addWidget(self.status)
         layout.addWidget(QLabel('Click a value to select it · Click a column heading to take all · Double-click Result or press F2 to edit', self))
         layout.addWidget(QLabel('Toggle tags · Click Result chips to remove them · Type new tags or identifiers and press Enter · Append comments with + or Shift-click', self))
-        self.grid = MetadataGrid(self.state, lang_name, self, language_ok)
+        self.grid = MetadataGrid(self.state, lang_name, self, language_ok, column_widths)
         self.grid.book_dir = book_dir  # comment images load only from here
         layout.addWidget(self.grid, 1)
         self.covers = CoverStrip(self.state, current_cover, self)
@@ -54,14 +57,32 @@ class MetadataMergeDialog(QDialog):
         layout.addWidget(self.chips)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         self.previous = self.buttons.addButton('Previous', QDialogButtonBox.ButtonRole.ActionRole)
-        self.previous.setEnabled(False)
-        self.apply_next = self.buttons.addButton('Apply', QDialogButtonBox.ButtonRole.ActionRole)
+        self.previous.setEnabled(book_number > 1)
+        self.previous.clicked.connect(lambda: self.navigate.emit(-1))
+        self.next = self.buttons.addButton('Next', QDialogButtonBox.ButtonRole.ActionRole)
+        self.next.setEnabled(book_number < book_count)
+        self.next.clicked.connect(lambda: self.navigate.emit(1))
+        self.next.setVisible(book_count > 1)
+        self.previous.setVisible(book_count > 1)
+        self.apply_next = self.buttons.addButton('Apply and next' if book_number < book_count else 'Apply',
+                                               QDialogButtonBox.ButtonRole.ActionRole)
         self.apply_next.clicked.connect(self.request_apply)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
         self.finished.connect(self._finished)
         self.update_status()
         self.resize(1180, min(945, self.screen().availableGeometry().height() - 48))
+
+    def update_heading(self):
+        self.heading.setText(f'{self.current.title} — {" & ".join(self.current.authors)}\n{self.book_position}')
+
+    def refresh_current(self, current, book_dir):
+        if current != self.current or book_dir != self.grid.book_dir:
+            self.current = current
+            self.state.refresh_current(current)
+            self.grid.book_dir = book_dir
+            self.update_heading()
+            self.grid.render()
 
     def request_apply(self):
         editor = self.grid.active_editor

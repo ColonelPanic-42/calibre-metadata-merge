@@ -7,7 +7,8 @@ import math
 import re
 import unicodedata
 
-from .merge import comment_fragment, has_markup, normalize_identifiers
+from .merge import append_comments, comment_fragment, has_markup, normalize_identifiers
+from .resources import relative_resource_key
 
 
 def clean(value):
@@ -191,6 +192,74 @@ def comment_text(text):
     parser.close()
     lines = (' '.join(line.split()) for line in ''.join(parser.parts).split('\n'))
     return '\n'.join(line for line in lines if line)
+
+
+VOID_TAGS = frozenset('area base br col embed hr img input link meta param source track wbr'.split())
+ACTIVE_TAGS = frozenset('base embed iframe link meta object script style'.split())
+
+
+class _CommentFragment(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tokens = []
+        self.open_tags = []
+        self.safe = True
+
+    def handle_starttag(self, tag, attrs):
+        names = {name for name, _ in attrs}
+        if tag in ACTIVE_TAGS or len(names) != len(attrs) or any(name.startswith('on') for name in names):
+            self.safe = False
+            return
+        attributes = tuple((name, (relative_resource_key(value) or value)
+                            if name in ('href', 'src') and value else value) for name, value in sorted(attrs))
+        self.tokens.append(('start', tag, attributes))
+        if tag not in VOID_TAGS:
+            self.open_tags.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        if tag in VOID_TAGS:
+            self.handle_starttag(tag, attrs)
+        else:
+            self.safe = False
+
+    def handle_endtag(self, tag):
+        if self.open_tags and self.open_tags[-1] == tag:
+            self.open_tags.pop()
+            self.tokens.append(('end', tag))
+        else:
+            self.safe = False
+
+    def handle_data(self, data):
+        value = data if 'pre' in self.open_tags else re.sub(r'[ \t\n\f\r]+', ' ', data)
+        self.tokens.append(('text', value))
+
+    def handle_comment(self, data):
+        self.tokens.append(('comment', data))
+
+    def handle_decl(self, decl):
+        self.safe = False
+
+    handle_pi = unknown_decl = handle_decl
+
+
+def _normalized_fragment(text):
+    parser = _CommentFragment()
+    try:
+        parser.feed(comment_fragment(text).strip())
+        parser.close()
+    except (AssertionError, ValueError):
+        return []
+    return parser.tokens if parser.safe and not parser.open_tags else []
+
+
+def append_missing_comment(current, incoming):
+    fragment = _normalized_fragment(incoming)
+    if fragment:
+        existing = _normalized_fragment(current)
+        size = len(fragment)
+        if any(token == fragment[0] and existing[i:i + size] == fragment for i, token in enumerate(existing)):
+            return current
+    return append_comments(current, incoming)
 
 
 def clip(text, limit=PREVIEW_LIMIT):

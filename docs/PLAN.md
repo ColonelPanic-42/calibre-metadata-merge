@@ -2,31 +2,35 @@
 
 ## Architecture and repo layout
 
-The repo root is the plugin root. A build script zips it (excluding tests and docs) into an installable plugin.
+The plugin runtime lives in `src/`. The build script archives its contents at the zip root, excluding Python caches, and adds the repository's `LICENSE`.
 
 ```text
-plugin-import-name-calibre_metadata_merge.txt   (empty file; enables multi-file plugin imports)
-__init__.py     InterfaceActionBase wrapper only; no GUI imports
-ui.py           InterfaceAction: action_spec, genesis, launch dialog
-config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
-fetch.py        adapter: per-source fetch in threads, per-source logs, covers
-model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
-merge.py        pure: tag, identifier and comments merge operations
-textutil.py     pure: html to text, previews, value normalisation
-applyplan.py    pure: diff Current vs Result into a list of field writes
-apply.py        adapter: execute a plan via db.new_api
-dialog.py       main dialog
-grid.py         grid widget, cells, tag/identifier chips
-mergecells.py   merge-row controls
-coverstrip.py   horizontal single-selection cover previews
-editors.py      comments editor panel
-logview.py      failure chip row and per-source log dialog
+src/
+  plugin-import-name-calibre_metadata_merge.txt   (empty file; enables multi-file plugin imports)
+  __init__.py     InterfaceActionBase wrapper only; no GUI imports
+  ui.py           InterfaceAction: action_spec, genesis, launch dialog
+  config.py       JSONConfig prefs ('plugins/calibre_metadata_merge')
+  fetch.py        adapter: per-source fetch in threads, per-source logs, covers
+  fetch_worker.py, worker_process.py   isolated Calibre fetch processes and cancellation
+  worker_main.py  pipe worker entry point; waits for the fetch request
+  model.py        pure: SourceResult, SourceOutcome, FieldValue, ResultState, merge rules
+  merge.py        pure: tag, identifier and comments merge operations
+  textutil.py     pure: html to text, previews, value normalisation
+  resources.py    pure: comment-image path policy
+  applyplan.py    pure: diff Current vs Result into a list of field writes
+  apply.py        adapter: execute a plan via db.new_api
+  dialog.py       main dialog
+  grid.py         grid widget, cells, tag/identifier chips
+  mergecells.py   merge-row controls
+  coverstrip.py   horizontal single-selection cover previews
+  editors.py      comments editor panel
+  logview.py      failure chip row and per-source log dialog
 tests/          pytest for pure modules; calibre-debug tests for adapters and GUI
 build.py        zips the plugin
 docs/PLAN.md, docs/SPIKE.md
 ```
 
-The plugin must install with `calibre-customize -b .` from the repo root and be loadable by the zip. Dev loop: `calibre-debug -s; calibre-customize -b /path/to/repo; calibre`.
+From the repo root, build and install with `python3 build.py` and `calibre-customize -a dist/calibre-metadata-merge.zip`. For a source-only development install, Calibre can also build and load `src/` with `calibre-customize -b src`.
 
 ## Milestones
 
@@ -133,6 +137,14 @@ Implementation notes (verified against v9.18.0):
 
 Acceptance: queue works with 3+ books; no thread or process left running after close; zip installs on a clean Calibre profile.
 
+Implementation notes:
+- Previous/Next preserve unapplied drafts. Apply and next writes the current book only and revisiting it reads a fresh Current snapshot. The current and next books are scheduled first; a two-slot job pool is shared by initial downloads, prefetch and retry.
+- In M8 the threaded M1 adapter runs inside a separate Calibre process per phase or retry, never inside the GUI. The dialog signals abort, cancels queued jobs and joins the pool after its workers and their process trees have stopped. M7's guard against retrying while the initial phases run still applies; abandoned M1 threads can no longer keep the GUI retry blocked after that worker exits.
+- The GUI calls Calibre's `env_for_metadata_jobs()` only when a fetch request includes a configured browser-backed source, then shares the endpoint with fetch processes, including prefetches and retries. Calibre owns that browser worker outside the plugin's process trees, so closing a review does not interrupt it. If Calibre cannot provide an endpoint, its sources can still fall back to a job-local browser.
+- The review follows the cache handoff in Calibre 9.18.0's `ebooks/metadata/sources/worker.py:single_identify/single_covers`, but calls `Source.dump_caches()` and `Source.load_caches()` only on the sources selected for that request. A failed cache hook does not block other sources. The review keeps these caches per book for retries as well.
+- v9.18.0 worker API: `utils/ipc/simple_worker.py:start_pipe_worker(command, env=None, priority='normal', **process_args)` returns a subprocess using Calibre's headless executable; `utils/ipc/worker.py:main` executes the command for `--pipe-worker`. The command explicitly imports `calibre.customize.ui` to initialize installed plugins. `web/automate/worker.py:start_worker` closes its browser server when stdin closes; Camoufox uses a separate process group in the same POSIX session, and a Windows Job Object (`web/automate/camoufox.py`). The plugin contains each fetch in a POSIX session or Windows Job Object. On POSIX, a plugin that intentionally daemonizes into a new session is outside that session's control.
+- v9.18.0 customization API: the wrapper returns true from `is_customizable()`, a QWidget from `config_widget()`, and saves it in `save_settings(config_widget)`; Calibre's `Plugin.do_user_config` calls the latter only on acceptance (`customize/__init__.py`). `JSONConfig` inherited context-manager semantics batch writes and commit on exit (`utils/config.py`). `metadata_plugins` yields enabled sources matching any requested capability; the adapter filters `is_configured()` separately (`customize/ui.py`).
+
 ## Out of scope
 
 Changing Calibre core, editing metadata inside book files, custom columns, undo history, Amazon sources, and anything that needs a fork.
@@ -146,12 +158,12 @@ These are from memory. Confirm each before use.
 - Plugin packaging: multi-file plugins need the empty file `plugin-import-name-<name>.txt` and import via `calibre_plugins.<name>.<module>`. The wrapper class in `__init__.py` is an `InterfaceActionBase` with `actual_plugin = 'calibre_plugins.<name>.ui:<Class>'`; the real `InterfaceAction` lives in `ui.py`. Documented in the tutorial.
 - Qt: import from `qt.core`.
 - Source plugins: base class `calibre.ebooks.metadata.sources.base.Source`. Methods: `identify(log, result_queue, abort, title=None, authors=None, identifiers=None, timeout=30)` and `download_cover(log, result_queue, abort, title=None, authors=None, identifiers=None, timeout=30, get_best_cover=False)`. Only pass `get_best_cover` to sources with `can_get_multiple_covers` (as core's cover Worker does).
-- Core merge (verified v9.18.0): `identify(log, abort, title=None, authors=None, identifiers=None, timeout=30, allowed_plugins=None)` in `calibre/ebooks/metadata/sources/identify.py`. Abort is the second positional argument; `allowed_plugins` contains source names. Even one source goes through duplicate filtering, ISBNMerge and post-merge cleanup; direct plugin calls are not equivalent. See SPIKE.md for the cleanup inventory and observed rating rounding.
+- Core merge (verified v9.18.0): `identify(log, abort, title=None, authors=None, identifiers=None, timeout=30, allowed_plugins=None)` in `calibre/ebooks/metadata/sources/identify.py`. Abort is the second positional argument; `allowed_plugins` contains source names but Calibre checks `is_configured()` before testing that list. The adapter narrows the enumeration for each call without modifying Calibre's shared registry or bypassing duplicate filtering, ISBNMerge and post-merge cleanup. See SPIKE.md for the cleanup inventory and observed rating rounding.
 - Enumerating sources: `calibre.customize.ui.metadata_plugins(['identify'])` and `['cover']` yield enabled sources only. Use `calibre.customize.ui.is_disabled`, not `msprefs`: it checks `config['enabled_plugins']` overrides, `config['disabled_plugins']` and `default_disabled_plugins`. `msprefs` holds download/merge preferences.
 - Bulk download internals worth reading: `calibre/gui2/metadata/bulk_download.py`, `calibre/ebooks/metadata/sources/worker.py`, and `calibre/web/automate/` (browser-based workers, camoufox, which the user's log shows failing with a missing `browserforge` module for Google Images).
 - Reference UI code: `calibre/gui2/metadata/diff.py` (CompareSingle and CompareMany; reference only, they are built for exactly two Metadata objects), `calibre/gui2/metadata/single_download.py`, `calibre/gui2/comments_editor.py`.
 - Library access: `gui.current_db.new_api` with `get_metadata(book_id, get_cover=True, cover_as_data=True)`, `set_field(name, {book_id: value})`, `set_cover({book_id: data})`. M2 verifies `get_metadata(book_id)` (`db/cache.py:1503`) returns library rating on **0–10**, timezone-aware pubdate and series index defaulting to **1.0** when named (`cache.py:474–507`); `apply.read_current` converts rating to model stars. Selected ids via `gui.library_view.get_selected_ids()` (`gui2/library/views.py:1676`); refresh with `gui.library_view.model().refresh_ids([...])`. Series needs `series` and `series_index`. Merge identifiers in Result before writing; the database replaces the dict with what is passed (see M5). Languages are stored as ISO 639-2 codes, not display names; display with `calibre.utils.localization.calibre_langcode_to_name(code)`.
-- GUI fetching: `ebooks.metadata.sources.update.update_sources()` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. It is safe to call before starting the fetch thread without blocking the GUI on the network. M1's `patch_plugins()` applies cached patches, separately from this updater.
+- GUI fetching: `ebooks.metadata.sources.update.update_sources(wait_for_completion=False)` starts a daemon updater and returns immediately by default (`update.py:160`), as used by `gui2/metadata/single.py`. M8 starts it in the first metadata worker, not in the GUI, so it cannot outlive the review; the best-effort update can be interrupted when the worker exits. M1's `patch_plugins()` applies cached patches before the GUI snapshots source names and independently in each fetch worker (including before cover enumeration).
 - Logging: per-source `ThreadSafeLog` from `sources.base.create_log` captured as plain text; rendered as escaped HTML by the plugin (M7), not via `HTMLStream`.
 - Threads: Python threads for fetching, results to the GUI by Qt signals only.
 
@@ -206,3 +218,4 @@ Covers: Apple Books 1556x2475; Goodreads 1500x2400; Open Library 313x500; Fictio
 3. Pick publisher from Google, series from Goodreads, tags merged from two sources, edit comments by hand, choose a cover, Apply, and confirm only those fields changed in the library.
 4. Close mid-fetch and confirm Calibre does not hang.
 5. Repeat with 3 selected books and check the next book is already loaded when you move on.
+6. Enable Google Images and check covers via Calibre's shared browser. If Camoufox is still installing, close the review, let it finish, and try again without restarting Calibre.

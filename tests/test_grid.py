@@ -136,11 +136,11 @@ class GridTests(unittest.TestCase):
     def test_device_view_is_rejected(self):
         library = SimpleNamespace(get_selected_ids=lambda: [1])
         fake = SimpleNamespace(gui=SimpleNamespace(library_view=library, current_view=lambda: object()))
-        with patch.object(ui, 'info_dialog') as info, patch.object(ui, 'read_current') as read, patch.object(ui, 'Thread') as thread:
+        with patch.object(ui, 'info_dialog') as info, patch.object(ui, 'read_current') as read, patch.object(ui, 'ReviewQueue') as queue:
             ui.MetadataMergeAction.show_dialog(fake)
             info.assert_called_once()
             read.assert_not_called()
-            thread.assert_not_called()
+            queue.assert_not_called()
         self.assertEqual(ui.MetadataMergeAction.dont_add_to,
                          {'toolbar-device', 'context-menu-device', 'menubar-device'})
 
@@ -151,15 +151,15 @@ class GridTests(unittest.TestCase):
         fake = SimpleNamespace(dialogs={self.dialog},
                                gui=SimpleNamespace(library_view=library, current_view=lambda: library, current_db=db))
         with patch.object(self.dialog, 'raise_') as raise_dialog, patch.object(self.dialog, 'activateWindow') as activate, \
-                patch.object(ui, 'read_current') as read, patch.object(ui, 'Thread') as thread, \
-                patch.object(ui, 'update_sources') as update, patch.object(ui, 'info_dialog') as info:
+                patch.object(ui, 'read_current') as read, patch.object(ui, 'ReviewQueue') as queue, \
+                patch.object(ui, 'fetch_in_worker') as fetch, patch.object(ui, 'info_dialog') as info:
             ui.MetadataMergeAction.show_dialog(fake)
             ui.MetadataMergeAction.show_dialog(fake)
             self.assertEqual(raise_dialog.call_count, 2)
             self.assertEqual(activate.call_count, 2)
             read.assert_not_called()
-            thread.assert_not_called()
-            update.assert_not_called()
+            queue.assert_not_called()
+            fetch.assert_not_called()
             info.assert_not_called()
             library.get_selected_ids = lambda: [8]
             ui.MetadataMergeAction.show_dialog(fake)
@@ -168,7 +168,7 @@ class GridTests(unittest.TestCase):
             info.assert_called_once_with(fake.gui, 'Metadata Merge',
                                          'Finish or cancel the open review first.', show=True)
             read.assert_not_called()
-            thread.assert_not_called()
+            queue.assert_not_called()
 
     def test_progress_does_not_replace_unfinished_editor(self):
         for finish in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
