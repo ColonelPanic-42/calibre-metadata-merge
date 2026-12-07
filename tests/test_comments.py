@@ -259,6 +259,34 @@ class CommentsTests(unittest.TestCase):
         self.assertTrue(text.startswith(joined), (joined, text[:len(joined)]))
         self.assertTrue(all(line.strip() for line in lines))
 
+    def test_elide_right_fallback_matches_qt(self):
+        class BrokenMetrics:
+            def elidedText(self, *args):
+                raise TypeError("argument 2 has unexpected type 'TextElideMode'")
+
+        metrics = self.grid.fontMetrics()
+        exact_samples = ('', 'a', 'ab', 'abc', 'long label with several words',
+                         'x\u0301 combining accent text', 'a&b && c')
+        for text in exact_samples:
+            maximum = metrics.horizontalAdvance(text) + 30
+            for width in range(-2, maximum + 1):
+                expected = metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
+                actual = mergecells.elide_right(text, BrokenMetrics(), width, self.grid.font())
+                self.assertEqual(actual, expected, (text, width))
+
+        float_metrics = mergecells.QFontMetricsF(self.grid.font())
+        text = '\U0001F916 robot word \U0001F916 robot word'
+        for width in range(-2, metrics.horizontalAdvance(text) + 30):
+            actual = mergecells.elide_right(text, BrokenMetrics(), width, self.grid.font())
+            if actual == text:
+                self.assertLessEqual(float_metrics.horizontalAdvance(text), width)
+            elif actual:
+                self.assertTrue(actual.endswith('…'), (width, actual))
+                self.assertLessEqual(float_metrics.horizontalAdvance(actual), width, (width, actual))
+            else:
+                self.assertLess(width, float_metrics.horizontalAdvance('…'))
+        self.assertEqual(mergecells.elide_right('abc', metrics, 100, self.grid.font()), 'abc')
+
     def test_click_shift_click_and_plus_still_merge(self):
         click(self.control(FICTIONDB, 'comments:value'))
         self.assertEqual(self.state.value('comments', model.RESULT), 'As a...')
