@@ -1,7 +1,7 @@
 from html import escape
 
 from qt.core import (
-    QDialog, QFont, QFontMetrics, QFrame, QHBoxLayout, QIcon, QLabel, QLineEdit, QPushButton,
+    QDialog, QFont, QFontMetrics, QFontMetricsF, QFrame, QHBoxLayout, QIcon, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QStyle, QTextLayout, QToolButton, QToolTip, QVBoxLayout, QWidget,
     Qt, pyqtSignal,
 )
@@ -18,6 +18,30 @@ def plain_tooltip(text):
     return f'<qt>{escape(text)}</qt>'
 
 
+def elide_right(text, metrics, width, font=None):
+    """Use Qt's elision, falling back when broken bindings reject Qt's own enum."""
+    try:
+        return metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
+    except TypeError as err:
+        if 'TextElideMode' not in str(err):
+            raise
+    if font is not None:
+        metrics = QFontMetricsF(font)
+    ellipsis = '\u2026'
+    if len(text.encode('utf-16-le')) == 2 or metrics.horizontalAdvance(text) <= width:
+        return text
+    if metrics.horizontalAdvance(ellipsis) > width:
+        return ''
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if metrics.horizontalAdvance(text[:middle] + ellipsis) < width:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + ellipsis
+
+
 class Chip(QPushButton):
     def __init__(self, label, name, parent):
         super().__init__(parent)
@@ -32,8 +56,7 @@ class Chip(QPushButton):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         padding = 16 + (self.iconSize().width() + 4 if not self.icon().isNull() else 0)
-        label = self.fontMetrics().elidedText(
-            self.label, Qt.TextElideMode.ElideRight, max(0, self.width() - padding))
+        label = elide_right(self.label, self.fontMetrics(), max(0, self.width() - padding), self.font())
         self.setText(label.replace('&', '&&'))
 
     def mouseReleaseEvent(self, event):
