@@ -6,6 +6,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  checks: write
+
+env:
+  PYTEST_VERSION: '9.2.0'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,21 +28,21 @@ jobs:
           python-version: '3.12'
 
       - name: Install pytest
-        run: python -m pip install pytest
+        run: python -m pip install "pytest==${PYTEST_VERSION}"
 
       - name: Run pure tests
         run: |
-          TZ=Australia/Brisbane python -m pytest \
-            tests/test_model.py \
-            tests/test_textutil.py \
-            tests/test_textutil_edit.py \
-            tests/test_state.py \
-            tests/test_applyplan.py \
-            tests/test_merge.py \
-            tests/test_comments_text.py \
-            tests/test_failure_text.py \
-            tests/test_resources.py \
-            tests/test_build.py
+          mkdir -p test-results
+          TZ=Australia/Brisbane python -m pytest -m pure --junitxml=test-results/pure.xml
+
+      - name: Pure Python test report
+        # Forked pull requests receive a read-only token that cannot create check runs.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: dorny/test-reporter@v3
+        with:
+          name: Pure Python test report
+          path: test-results/pure.xml
+          reporter: python-xunit
 
   calibre-tests:
     name: Calibre offscreen tests
@@ -47,6 +52,10 @@ jobs:
       TZ: Australia/Brisbane
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Install system dependencies
         run: |
@@ -84,37 +93,27 @@ jobs:
       - name: Verify Calibre
         run: '"$HOME/opt/calibre/calibre-debug" --version'
 
-      - name: Run Calibre offscreen tests
+      - name: Install pytest for Calibre's Python
         run: |
-          failures=()
-          for test in \
-            tests/test_fetch.py \
-            tests/test_m0.py \
-            tests/test_grid.py \
-            tests/test_grid_edit.py \
-            tests/test_apply.py \
-            tests/test_covers.py \
-            tests/test_merge_grid.py \
-            tests/test_comments.py \
-            tests/test_failures.py
-          do
-            echo "::group::$test"
-            if "$HOME/opt/calibre/calibre-debug" -e "$test"; then
-              echo "::endgroup::"
-            else
-              echo "::endgroup::"
-              failures+=("$test")
-            fi
-          done
-          if ((${#failures[@]})); then
-            printf 'Failed suites: %s\n' "${failures[*]}"
-            exit 1
-          fi
+          python -m pip install --target "$RUNNER_TEMP/pytest-python" "pytest==${PYTEST_VERSION}"
+          echo "PYTEST_PYTHONPATH=$RUNNER_TEMP/pytest-python" >> "$GITHUB_ENV"
 
       - name: Build and install plugin
         run: |
-          python3 build.py
+          python build.py
           "$HOME/opt/calibre/calibre-customize" -a dist/calibre-metadata-merge.zip
 
-      - name: Run installed-plugin queue tests
-        run: '"$HOME/opt/calibre/calibre-debug" -e tests/test_review_queue.py'
+      - name: Run Calibre offscreen tests
+        run: |
+          mkdir -p test-results
+          "$HOME/opt/calibre/calibre-debug" -e tools/pytest_in_calibre.py -- \
+            -m calibre --junitxml=test-results/calibre.xml
+
+      - name: Calibre test report
+        # Forked pull requests receive a read-only token that cannot create check runs.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: dorny/test-reporter@v3
+        with:
+          name: Calibre test report
+          path: test-results/calibre.xml
+          reporter: python-xunit

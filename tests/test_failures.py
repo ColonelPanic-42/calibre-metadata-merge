@@ -1,4 +1,4 @@
-"""M7 failure chips, log dialog and retry. Run using calibre-debug -e with an isolated config and offscreen Qt."""
+"""Failure chips, log dialog and retry tests."""
 
 from concurrent.futures import ThreadPoolExecutor
 import importlib
@@ -8,6 +8,8 @@ from threading import Event
 import time
 import unittest
 from unittest.mock import patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -19,6 +21,8 @@ from calibre.gui2 import Application
 from calibre.utils.img import Canvas
 
 from support import model, module
+
+pytestmark = pytest.mark.calibre
 
 
 fetch = module('fetch')

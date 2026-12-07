@@ -1,8 +1,4 @@
-"""Result-editor commit regressions (Devin Review findings on PR #3).
-
-Pure Qt, no Calibre imports. Run with:
-TZ=Australia/Brisbane QT_QPA_PLATFORM=offscreen calibre-debug -e tests/test_grid_edit.py
-"""
+"""Result-editor commit regressions. Pure Qt, no Calibre imports."""
 
 from dataclasses import replace
 import os
@@ -11,6 +7,8 @@ import sys
 import time
 import unittest
 
+import pytest
+
 os.environ['TZ'] = 'Australia/Brisbane'
 time.tzset()
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qt.core import QApplication, QEvent, QKeyEvent, QLineEdit, Qt
 
 from support import model, module
+
+pytestmark = pytest.mark.calibre
 
 
 dialog_module = module('dialog')

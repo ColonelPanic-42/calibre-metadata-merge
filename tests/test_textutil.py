@@ -6,6 +6,8 @@ import pytest
 
 from support import textutil as text
 
+pytestmark = pytest.mark.pure
+
 
 @pytest.fixture(autouse=True)
 def brisbane():

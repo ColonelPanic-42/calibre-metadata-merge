@@ -1,7 +1,11 @@
 import ntpath
 import posixpath
 
+import pytest
+
 from support import module
+
+pytestmark = pytest.mark.pure
 
 resources = module('resources')
 

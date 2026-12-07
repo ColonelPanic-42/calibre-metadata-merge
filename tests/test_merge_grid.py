@@ -1,4 +1,4 @@
-"""Run using calibre-debug -e with an isolated config and offscreen Qt."""
+"""Tag, identifier and comments grid merge tests."""
 
 from pathlib import Path
 import sys
@@ -6,6 +6,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -15,6 +17,8 @@ from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
 
 from support import model, module, textutil as model_text
+
+pytestmark = pytest.mark.calibre
 
 
 adapter = module('apply')

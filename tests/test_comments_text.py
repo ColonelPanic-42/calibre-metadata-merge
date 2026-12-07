@@ -1,4 +1,8 @@
+import pytest
+
 from support import module, textutil as text
+
+pytestmark = pytest.mark.pure
 
 
 fixtures = module('tests.fixtures')

@@ -35,8 +35,8 @@ Key constraints:
 | `src/resources.py` | Lexical policy for comment images confined to the book folder. |
 | `src/config.py` | Plugin preferences and configuration widget. |
 | `build.py` | Plugin zip builder. |
-| `tests/` | Pure pytest suites, Calibre/Qt unittest suites, fixtures and queue/process coverage. |
-| `tools/` | Manual diagnostic tools; not part of runtime. |
+| `tests/` | Marker-categorized pure and Calibre/Qt pytest suites, fixtures and queue/process coverage. |
+| `tools/` | Manual diagnostic tools and the Calibre pytest runner; not part of runtime. |
 
 ## Environment setup
 
@@ -63,51 +63,40 @@ When using a Calibre API, Qt behavior or stock widget behavior, verify it in the
 
 Run tests from the repository root after setting the environment above.
 
-### Pure Python tests
+Tests are categorized with standard pytest markers. Every test module must declare exactly one category at module scope:
 
-These suites do not import Calibre/Qt. On the standard development VM, use the pyenv Python shim because `/usr/bin/python3` may not have pytest:
-
-```sh
-TZ=Australia/Brisbane "$HOME/.pyenv/shims/python" -m pytest \
-  tests/test_model.py \
-  tests/test_textutil.py \
-  tests/test_textutil_edit.py \
-  tests/test_state.py \
-  tests/test_applyplan.py \
-  tests/test_merge.py \
-  tests/test_comments_text.py \
-  tests/test_failure_text.py \
-  tests/test_resources.py \
-  tests/test_build.py
+```python
+pytestmark = pytest.mark.pure      # no Calibre or Qt imports
+pytestmark = pytest.mark.calibre   # requires the Calibre runtime or Qt
 ```
 
-Do not run bare `pytest` as the primary validation: collection includes Qt suites that require Calibre's `qt.core` environment. Run the pure files explicitly.
+`tests/conftest.py` uses those declarations to keep Calibre-marked modules out of pure-Python collection before any Qt import can fail. Do not bypass this by adding hard-coded test-file lists to CI or documentation.
+
+### Pure Python tests
+
+These tests do not import Calibre/Qt. On the standard development VM, use the pyenv Python shim because `/usr/bin/python3` may not have pytest:
+
+```sh
+TZ=Australia/Brisbane "$HOME/.pyenv/shims/python" -m pytest -m pure
+```
+
+Do not run bare `pytest` as the primary validation: outside Calibre it cannot collect the Calibre/Qt category, and inside Calibre it may collect tests for the wrong environment. Select a marker explicitly.
 
 ### Calibre/Qt offscreen suites
 
-Run these individually through `calibre-debug -e`:
+Calibre's frozen Python does not include pytest. Install pytest into a development-only target directory, expose it through `PYTEST_PYTHONPATH`, build and install the plugin into the isolated profile, then run the marked category through `tools/pytest_in_calibre.py`:
 
 ```sh
-calibre-debug -e tests/test_fetch.py
-calibre-debug -e tests/test_m0.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_grid.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_grid_edit.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_apply.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_covers.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_merge_grid.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_comments.py
-TZ=Australia/Brisbane calibre-debug -e tests/test_failures.py
-```
-
-### Installed-plugin queue/worker suite
-
-`tests/test_review_queue.py` exercises the installed plugin and its worker subprocesses. Build and install into the isolated profile first:
-
-```sh
+"$HOME/.pyenv/shims/python" -m pip install --upgrade --target "$HOME/calibre-dev/pytest-python" pytest
+export PYTEST_PYTHONPATH="$HOME/calibre-dev/pytest-python"
 python3 build.py
 calibre-customize -a dist/calibre-metadata-merge.zip
-TZ=Australia/Brisbane calibre-debug -e tests/test_review_queue.py
+calibre-debug -e tools/pytest_in_calibre.py -- -m calibre
 ```
+
+The calibre category includes `tests/test_review_queue.py`, which exercises the installed plugin and its worker subprocesses. Build and install the zip before running the category; otherwise collection of that module fails because `calibre_plugins.calibre_metadata_merge` is unavailable.
+
+Calibre's own `calibre.utils.run_tests` helpers filter Calibre's built-in unittest suite by module or test name. They do not discover external plugin test categories or produce JUnit XML, so this repository uses pytest markers instead.
 
 ### Live/network diagnostics
 
@@ -128,12 +117,13 @@ For every code change:
 - Keep pure logic testable without Calibre or Qt where practical.
 - Use fakes through the real Calibre identify/cover machinery when source semantics matter; do not replace the system under test with a mock so broad that it proves nothing.
 - GUI tests must run offscreen with an isolated config. Tests using Calibre's comments editor need `calibre.gui2.Application`, not a plain `QApplication`, because the editor depends on Calibre application state such as theme handling.
+- Write calibre-category tests with `unittest` assertion methods rather than bare `assert`. Calibre's frozen Python runs optimized with assertions disabled, so bare asserts would not execute there; test collection rejects them.
 - Qt offscreen warnings about unsupported window-manager operations are usually environmental noise; do not treat them as product behavior without corroboration.
 - For UI-visible changes, verify real behavior through actual widgets, keyboard/mouse operations or the installed action—not only internal method calls.
 - For queue, retry, prefetch or cancellation changes, check that plugin fetch threads and worker processes do not remain live after close/cancel. Linux is the automated process-liveness platform; Windows and macOS process cleanup still need manual validation when relevant.
 - Browser-backed sources can leave Calibre's shared browser installing or running after a review closes. Do not kill or claim ownership of Calibre's shared browser; only the plugin's workers are within the plugin cancellation boundary.
 
-GitHub Actions runs the pure Python, Calibre offscreen and installed-plugin queue suites for pull requests using `.github/workflows/tests.yml`. Keep that workflow synchronized with these commands when adding or moving suites. Do not describe a change as "CI green" until those checks have actually passed; report exactly which local/manual suites ran as well.
+GitHub Actions runs the pure and calibre pytest categories for pull requests using `.github/workflows/tests.yml`, then publishes both JUnit reports with `dorny/test-reporter`. Keep that workflow synchronized with these commands when changing how categories run. Do not describe a change as "CI green" until those checks have actually passed; report exactly which local/manual suites ran as well.
 
 ## Manual Calibre GUI verification
 

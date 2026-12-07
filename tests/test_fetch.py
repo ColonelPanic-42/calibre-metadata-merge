@@ -1,4 +1,4 @@
-"""Run using calibre-debug -e tests/test_fetch.py (isolated profile)."""
+"""Metadata and cover fetch adapter tests."""
 
 import importlib
 from datetime import datetime, timezone
@@ -10,6 +10,8 @@ import types
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from qt.core import QApplication
 from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.sources.base import Source
@@ -17,6 +19,8 @@ from calibre.ebooks.metadata.sources.prefs import msprefs
 from calibre.utils.img import Canvas
 from calibre.utils.date import UNDEFINED_DATE
 from calibre.utils.config_base import tweaks
+
+pytestmark = pytest.mark.calibre
 
 
 SRC = Path(__file__).resolve().parents[1] / 'src'

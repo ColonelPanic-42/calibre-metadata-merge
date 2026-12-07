@@ -1,4 +1,4 @@
-"""Run with calibre-debug -e and the built plugin installed in the isolated profile."""
+"""Installed-plugin review queue and worker tests."""
 
 import os
 from pathlib import Path
@@ -12,6 +12,8 @@ import unittest
 from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
+import pytest
+
 from calibre.customize import ui as calibre_plugins_ui
 from calibre.db.legacy import LibraryDatabase
 from calibre.ebooks.metadata.book.base import Metadata
@@ -20,6 +22,8 @@ from calibre.gui2 import Application
 from calibre.web.automate.metadata import ENV_VAR
 from calibre_plugins.calibre_metadata_merge import config, fetch, fetch_worker, model, ui, worker_process, MetadataMergePlugin
 from qt.core import QApplication, QPixmap, QObject, QWidget
+
+pytestmark = pytest.mark.calibre
 
 
 SOURCE = 'M8 fixture'

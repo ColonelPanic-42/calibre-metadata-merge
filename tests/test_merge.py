@@ -2,6 +2,8 @@ import pytest
 
 from support import model, module, textutil
 
+pytestmark = pytest.mark.pure
+
 
 fixtures = module('tests.fixtures')
 planner = module('applyplan')

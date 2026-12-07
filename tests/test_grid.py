@@ -1,4 +1,4 @@
-"""Run with TZ=Australia/Brisbane QT_QPA_PLATFORM=offscreen calibre-debug -e tests/test_grid.py."""
+"""Metadata comparison grid tests."""
 
 import os
 from pathlib import Path
@@ -9,6 +9,8 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+
+import pytest
 
 os.environ['TZ'] = 'Australia/Brisbane'
 time.tzset()
@@ -21,6 +23,8 @@ from calibre.utils.date import as_local_time, format_date, UNDEFINED_DATE
 from calibre.utils.localization import calibre_langcode_to_name
 
 from support import model, module, textutil
+
+pytestmark = pytest.mark.calibre
 
 
 dialog_module = module('dialog')
@@ -214,6 +218,7 @@ class GridTests(unittest.TestCase):
         dialog.close()
 
     def test_screenshot(self):
+        EVIDENCE.mkdir(parents=True, exist_ok=True)
         self.grid.cellClicked.emit(0, 4)
         self.grid.cellClicked.emit(2, 2)
         self.edit('publisher', 'Hand-edited publisher')

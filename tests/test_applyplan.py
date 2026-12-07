@@ -6,6 +6,8 @@ import pytest
 
 from support import model, module
 
+pytestmark = pytest.mark.pure
+
 
 planner = module('applyplan')
 fixtures = module('tests.fixtures')
