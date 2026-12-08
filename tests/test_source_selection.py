@@ -65,6 +65,15 @@ class SourceSelectionTests(unittest.TestCase):
         self.assertEqual(dialog.covers.count(), 2)
         self.assertEqual((dialog.progress.value(), dialog.progress.maximum()), (3, 3))
 
+    def test_hiding_focused_source_column_does_not_break_render_or_status(self):
+        dialog = self.make_dialog()
+        dialog.add_outcome(self.alpha_outcome())
+        column = dialog.grid.column_keys.index('source:Alpha') + 1
+        dialog.grid.setCurrentCell(0, column)
+        dialog.set_selected_sources({'Beta'})
+        self.assertNotIn('source:Alpha', dialog.grid.column_keys)
+        self.assertEqual((dialog.progress.value(), dialog.progress.maximum()), (0, 1))
+
     def test_late_results_are_hidden_then_restored_when_rechecked(self):
         dialog = self.make_dialog()
         dialog.set_selected_sources(set())
