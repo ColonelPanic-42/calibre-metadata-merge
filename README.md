@@ -12,7 +12,9 @@ The build packages the runtime files in `src/` at the zip root, plus `LICENSE`. 
 
 ## Review a selection
 
-Select one or more books in the library, then trigger **Review metadata**. The grid shows **Current**, one column per source that found usable metadata, and **Result**. Click a cell to take its value, click a column heading to take its values, or double-click a Result cell (or press F2) to edit it. Toggle tag and identifier chips to merge values. For comments, click to replace, Shift-click or **+** to append, and use the Result editor to edit the rich text. Pick a cover in the strip; keeping Current leaves the library cover unchanged.
+Select one or more books in the library, then trigger **Review metadata**. The progress bar counts finished metadata and cover source checks, with a per-phase breakdown beneath it. The grid shows **Current**, one column per source that found usable metadata, and **Result**. Click a cell to take its value, click a column heading to take its values, or double-click a Result cell (or press F2) to edit it. Toggle tag and identifier chips to merge values. For comments, click to replace, Shift-click or **+** to append, and use the Result editor to edit the rich text. Pick a cover in the strip; keeping Current leaves the library cover unchanged.
+
+Use **Sources…** to change the sources for the current review without changing the plugin's saved defaults. Unchecking a source hides its column, covers and failure chips. Values already chosen in **Result** are kept. A source that was already requested keeps downloading in the background; late results stay hidden unless you check it again. Checking a source that was never requested starts it after any fetch already running for that book finishes.
 
 Sources that failed or returned nothing are listed below the grid. Click a chip to see and copy its log. **Retry this source** is available for a failed or empty source after that book's initial metadata and cover downloads finish.
 

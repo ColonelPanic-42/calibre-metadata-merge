@@ -245,7 +245,7 @@ class FailureTests(unittest.TestCase):
         self.assertFalse(viewer.retry.isEnabled())
         dialog.request_retry('cover', 'Flaky covers')
         self.assertEqual((plugin.calls, dialog.covers.count()), (2, 2))
-        self.assertIn('Finished covers: 1 of 1 sources · 1 covers', dialog.status.text())
+        self.assertIn('Covers 1 of 1 · 1 covers', dialog.status.text())
 
     def test_cover_retry_merges_identifiers_in_source_order(self):
         self.current.identifiers = {}

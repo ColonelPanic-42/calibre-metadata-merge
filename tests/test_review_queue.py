@@ -5,7 +5,7 @@ from pathlib import Path
 import pickle
 import sys
 from tempfile import TemporaryDirectory
-from threading import Lock, enumerate as threads, get_ident
+from threading import Event, Lock, enumerate as threads, get_ident
 import time
 from types import SimpleNamespace
 import unittest
@@ -259,6 +259,93 @@ class ReviewQueueTests(unittest.TestCase):
 
         self.assertEqual(api.get_metadata(first).comments, matching)
 
+    def test_checking_unrequested_source_starts_a_new_fetch(self):
+        self.gui.library_view.get_selected_ids = lambda: self.ids[:1]
+        initial, added = SimpleNamespace(name='Initial'), SimpleNamespace(name='Added')
+        plugins = {'identify': [initial, added], 'cover': []}
+        self.prefs['sources'] = [initial.name]
+
+        def select_sources(capability, names):
+            return {p.name: p for p in plugins[capability] if names is None or p.name in names}
+
+        calls = []
+
+        def worker(kind, identity, names, *, abort, outcome_cb, cover_cb, **kwargs):
+            calls.append((kind, tuple(names)))
+            for name in names:
+                outcome_cb(model.SourceOutcome(name, model.Status.OK, [
+                    model.SourceResult(name, identity.title, identity.authors)]))
+
+        with patch.object(ui, 'select_sources', side_effect=select_sources), \
+                patch.object(ui, 'fetch_in_worker', side_effect=worker):
+            queue = self.show()
+            wait_until(lambda: not self.page.fetching)
+            self.assertEqual(calls, [('identify', (initial.name,))])
+            queue.change_sources(self.page, {initial.name, added.name})
+            wait_until(lambda: len(calls) == 2 and not self.page.fetching)
+            self.assertEqual(calls[1], ('identify', (added.name,)))
+            self.assertIn('source:' + added.name, self.page.grid.column_keys)
+
+    def test_added_source_is_fetched_when_a_prefetched_page_is_shown(self):
+        self.gui.library_view.get_selected_ids = lambda: self.ids[:2]
+        initial, added = SimpleNamespace(name='Initial'), SimpleNamespace(name='Added')
+        plugins = {'identify': [initial, added], 'cover': []}
+        self.prefs['sources'] = [initial.name]
+
+        def select_sources(capability, names):
+            return {p.name: p for p in plugins[capability] if names is None or p.name in names}
+
+        calls = []
+
+        def worker(kind, identity, names, *, abort, outcome_cb, cover_cb, **kwargs):
+            calls.append((kind, tuple(names), identity.title))
+            for name in names:
+                outcome_cb(model.SourceOutcome(name, model.Status.OK, [
+                    model.SourceResult(name, identity.title, identity.authors)]))
+
+        with patch.object(ui, 'select_sources', side_effect=select_sources), \
+                patch.object(ui, 'fetch_in_worker', side_effect=worker):
+            queue = self.show()
+            first = self.page
+            wait_until(lambda: not queue.pages[0].fetching and not queue.pages[1].fetching)
+            queue.change_sources(first, {initial.name, added.name})
+            wait_until(lambda: len(calls) == 3 and not first.fetching)
+            self.assertEqual(calls[2], ('identify', (added.name,), 'Book 1'))
+            first.next.click()
+            second = self.page
+            wait_until(lambda: len(calls) == 4 and not second.fetching)
+            self.assertEqual(calls[3], ('identify', (added.name,), 'Book 2'))
+            self.assertIn('source:' + added.name, second.grid.column_keys)
+
+    def test_rechecking_an_in_flight_source_does_not_duplicate_fetch(self):
+        self.gui.library_view.get_selected_ids = lambda: self.ids[:1]
+        started, release = Event(), Event()
+        calls = []
+
+        def worker(kind, identity, names, *, abort, outcome_cb, cover_cb, **kwargs):
+            calls.append((kind, tuple(names)))
+            started.set()
+            release.wait(2)
+            for name in names:
+                outcome_cb(model.SourceOutcome(name, model.Status.OK, [
+                    model.SourceResult(name, identity.title, identity.authors)]))
+
+        with patch.object(ui, 'fetch_in_worker', side_effect=worker):
+            queue = self.show()
+            self.assertTrue(started.wait(2))
+            queue.change_sources(self.page, set())
+            queue.change_sources(self.page, {SOURCE})
+            self.assertEqual(calls, [('identify', (SOURCE,))])
+            release.set()
+            wait_until(lambda: not self.page.fetching)
+            self.assertIn('source:' + SOURCE, self.page.grid.column_keys)
+            self.assertEqual(calls, [('identify', (SOURCE,))])
+            queue.change_sources(self.page, set())
+            self.assertNotIn('source:' + SOURCE, self.page.grid.column_keys)
+            queue.change_sources(self.page, {SOURCE})
+            self.assertIn('source:' + SOURCE, self.page.grid.column_keys)
+            self.assertEqual(calls, [('identify', (SOURCE,))])
+
     def test_customization_defaults_and_per_source_timeout(self):
         plugins = [SimpleNamespace(name=name) for name in (SOURCE, 'Extra')]
         plugin = MetadataMergePlugin(None)
@@ -277,7 +364,8 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertFalse(reopened.rows['Extra'][0].isChecked())
             self.assertEqual(reopened.rows[SOURCE][1].value(), 12)
         with patch.object(ui, 'fetch_in_worker') as worker, patch.object(ui, 'select_sources',
-                side_effect=lambda kind, names: {p.name: p for p in plugins if p.name in names} if kind == 'identify' else {}):
+                side_effect=lambda kind, names: {p.name: p for p in plugins if names is None or p.name in names}
+                if kind == 'identify' else {}):
             self.show()
             wait_until(lambda: not self.page.fetching)
             calls = [call for call in worker.call_args_list if call.args[0] == 'identify']

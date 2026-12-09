@@ -134,7 +134,8 @@ class MetadataGrid(QTableWidget):
         for field, height in zip(MERGE_FIELDS, (155, 140, preview_height(self.font()) + 9)):
             self.setRowHeight(FIELDS.index(field), height)
         if focused[0] >= 0 and focused[1] < self.columnCount():
-            self.setCurrentCell(focused[0], self.column_keys.index(focused_key) + 1 if focused_key else focused[1])
+            column = self.column_keys.index(focused_key) + 1 if focused_key in self.column_keys else focused[1]
+            self.setCurrentCell(focused[0], column)
         for (field, key), (offset, name, draft) in merge_positions.items():
             if key in self.column_keys:
                 cell = self.cellWidget(FIELDS.index(field), self.column_keys.index(key) + 1)

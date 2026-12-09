@@ -94,15 +94,15 @@ class CoversTests(unittest.TestCase):
     def test_cover_progress_empty_and_failed_sources(self):
         dialog = self.dialog()
         dialog.start_covers(2)
-        self.assertIn('Fetching covers: 0 of 2', dialog.status.text())
+        self.assertIn('Covers 0 of 2', dialog.status.text())
         dialog.add_cover_outcome(model.SourceOutcome('Empty', model.Status.EMPTY))
         self.assertIn('1 of 2', dialog.status.text())
         dialog.add_cover_outcome(model.SourceOutcome('Failed', model.Status.ERROR, error='HTTP 403'))
-        self.assertIn('Finished covers: 2 of 2', dialog.status.text())
+        self.assertIn('Covers 2 of 2', dialog.status.text())
         self.assertIn('0 covers', dialog.status.text())
         self.assertIn('HTTP 403', dialog.chips.text())
         dialog.start_covers(0)
-        self.assertIn('Finished covers', dialog.status.text())
+        self.assertEqual(dialog.progress.value(), dialog.progress.maximum())
 
     def pipeline(self, abort_after_metadata=False):
         observations = []
@@ -186,14 +186,14 @@ class CoversTests(unittest.TestCase):
             self.assertEqual(dialog.grid.book_dir, '/library/Author/Book (1)')
             if abort_after_metadata:
                 fetch_cover.assert_not_called()
-                self.assertIsNone(dialog.cover_total)
+                self.assertFalse(dialog.cover_outcomes)
             else:
                 fetch_cover.assert_called_once()
                 self.assertEqual([phase for phase, _ in observations],
                                  ['metadata', 'metadata', 'start', 'cover', 'cover outcome'])
                 self.assertTrue(all(on_gui for _, on_gui in observations))
                 self.assertEqual(dialog.covers.count(), 2)
-                self.assertIn('Finished covers: 1 of 1', dialog.status.text())
+                self.assertIn('Covers 1 of 1', dialog.status.text())
                 self.assertIsNone(dialog.state.selected_cover)
             deadline = time.monotonic() + 2
             while dialog.fetching and time.monotonic() < deadline:
