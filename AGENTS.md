@@ -194,3 +194,17 @@ Follow SOLID and Clean Code principles:
 - Do not commit generated zips, isolated-profile files, disposable libraries, logs, screenshots or other evidence.
 - Do not commit credentials or real user data.
 - Build with `python3 build.py` and use `tests/test_build.py` to catch packaging regressions.
+
+## Versioning and releases
+
+`version` in `src/__init__.py` is the plugin version. It is a numeric SemVer `(major, minor, patch)` tuple and follows standard SemVer precedence and rules.
+
+- `master` is always release-ready.
+- A PR targeting `master` that changes packaged inputs must bump the version relative to `origin/master`. Packaged inputs are exactly the files under `src/` plus `LICENSE`, because those are what `build.py` packages.
+- Changes limited to tests, documentation, `tools/`, GitHub workflows or `build.py` do not require a bump, even though `build.py` affects packaging.
+- CI can validate the version format and that it strictly increases; it cannot judge the level. Choose the SemVer level semantically:
+  - major for incompatible or breaking changes;
+  - minor for backwards-compatible functionality;
+  - patch for backwards-compatible fixes and internal changes.
+- Stack-internal PRs targeting a parent feature branch do not need individual bumps. When a stack is collapsed top-down, the final `master`-targeted PR must include the feature's bump. When merging bottom-up, each `master`-targeted slice that changes packaged inputs must be independently releasable and bump the version (usually patch); otherwise it should not land on `master` yet.
+- Releases are driven from `master` only when the version has changed since the corresponding release tag: tag `vX.Y.Z`, release title `vX.Y.Z`, asset `calibre-metadata-merge-X.Y.Z.zip`. An already-tagged version is not rebuilt or republished; a version older than the latest release, or an invalid version ordering, is a failure.
