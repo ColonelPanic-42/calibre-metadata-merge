@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && github.base_ref == 'master' && '0' || '1' }}
 
       - uses: actions/setup-python@v5
         with:
@@ -44,6 +46,13 @@ jobs:
           path: test-results/pure.xml
           reporter: python-xunit
           use-actions-summary: false
+
+      - name: Require a version bump for packaged changes
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'master' }}
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_TARGET: ${{ github.base_ref }}
+        run: python -m tools.check_version_bump --head "$PR_HEAD" --target-branch "$PR_TARGET"
 
   calibre-tests:
     name: Calibre offscreen tests
