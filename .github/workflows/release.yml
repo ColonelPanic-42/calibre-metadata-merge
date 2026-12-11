@@ -1,0 +1,49 @@
+name: Publish release
+
+on:
+  push:
+    branches: [master]
+
+concurrency:
+  group: master-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Decide whether to publish
+        id: decision
+        run: python -m tools.release_decision --github-output "$GITHUB_OUTPUT"
+
+      - name: Build versioned plugin asset
+        if: steps.decision.outputs.publish == 'true'
+        env:
+          ASSET: ${{ steps.decision.outputs.asset }}
+        run: |
+          python3 build.py
+          cp dist/calibre-metadata-merge.zip "dist/$ASSET"
+
+      - name: Create GitHub release
+        if: steps.decision.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.decision.outputs.tag }}
+          ASSET: ${{ steps.decision.outputs.asset }}
+        run: |
+          gh release create "$TAG" "dist/$ASSET" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes
