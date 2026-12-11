@@ -41,6 +41,7 @@ def test_exact_current_tag_skips_successfully(release_decision, tags):
 
     assert decision.publish is False
     assert decision.reason == 'Release tag v1.2.3 already exists; skipping publish.'
+    assert decision.ignored_tags == tuple(tag for tag in tags if tag == 'not-a-release')
 
 
 def test_newer_version_publishes(release_decision):

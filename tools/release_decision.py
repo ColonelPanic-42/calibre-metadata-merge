@@ -45,22 +45,26 @@ def decide_release(current_version, tags):
     asset = ASSET_PATTERN.format(version_text(current_version))
     release_versions = []
     ignored = []
+    exact_tag_exists = False
 
     for candidate in tags:
         if candidate == tag:
-            return ReleaseDecision(
-                publish=False,
-                version=current_version,
-                tag=tag,
-                asset=asset,
-                reason=f'Release tag {tag} already exists; skipping publish.',
-                ignored_tags=tuple(ignored),
-            )
+            exact_tag_exists = True
         version = parse_release_tag(candidate)
         if version is None:
             ignored.append(candidate)
         else:
             release_versions.append((version, candidate))
+
+    if exact_tag_exists:
+        return ReleaseDecision(
+            publish=False,
+            version=current_version,
+            tag=tag,
+            asset=asset,
+            reason=f'Release tag {tag} already exists; skipping publish.',
+            ignored_tags=tuple(ignored),
+        )
 
     if release_versions:
         highest_version, highest_tag = max(release_versions)
